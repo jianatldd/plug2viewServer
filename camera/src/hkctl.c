@@ -13,7 +13,7 @@
  *                                  the limit switch or the software range
  *   hkctl neck release             de-energise the motor coils
  *   hkctl neck home                drive to the limit switches to find position 0,0
- *                                  (slow, moves a lot - only when the position is lost)
+ *   hkctl neck home park           reference both axes, then return to the saved view
  *   hkctl neck goto <x> <y>        absolute move within the software range
  *   hkctl ioctl <dev> <cmd> [arg]  raw call (exploration)
  *
@@ -69,7 +69,8 @@ static int load_pos(int *x, int *y) {
     FILE *f = fopen(POS_RAM, "r");
     if (!f) f = fopen(POS_FLASH, "r");
     if (!f) return -1;
-    int ok = fscanf(f, "%d %d", x, y) == 2;
+    int ok = fscanf(f, "%d %d", x, y) == 2 &&
+             *x >= 0 && *x <= X_MAX && *y >= 0 && *y <= Y_MAX;
     fclose(f);
     return ok ? 0 : -1;
 }
@@ -89,7 +90,13 @@ static const char *PARK_FLASH = "/mnt/sif/owrt/park.pos";
 static void load_park(int *x, int *y) {
     *x = (X_MIN_SOFT + X_MAX_SOFT) / 2; *y = (Y_MIN_SOFT + Y_MAX_SOFT) / 2;
     FILE *f = fopen(PARK_FLASH, "r");
-    if (f) { if (fscanf(f, "%d %d", x, y) != 2) { *x = (X_MIN_SOFT + X_MAX_SOFT) / 2; *y = (Y_MIN_SOFT + Y_MAX_SOFT) / 2; } fclose(f); }
+    if (!f) return;
+    int px, py;
+    if (fscanf(f, "%d %d", &px, &py) == 2 &&
+        px >= X_MIN_SOFT && px <= X_MAX_SOFT && py >= Y_MIN_SOFT && py <= Y_MAX_SOFT) {
+        *x = px; *y = py;
+    }
+    fclose(f);
 }
 
 static void save_park(int x, int y) {
@@ -131,14 +138,43 @@ static int neck_step(int fd, int axis, int dir, int n, int delay_us, int *pos, i
 
 static void neck_release(int fd) { ioctl(fd, IOC_RELEASE, 0); }
 
+/* A power loss during motion can leave the saved coordinates stale. Verify
+ * each reference switch before counting outward from zero. Caller holds the
+ * motor lock and releases the coils on both success and failure. */
+static int neck_home_to(int fd, int tx, int ty, int delay, int *x, int *y) {
+    *x = *y = -1;
+    save_pos(*x, *y);
+    const int axes[] = { AXIS_H, AXIS_V };
+    for (size_t i = 0; i < sizeof axes / sizeof axes[0]; ++i) {
+        int axis = axes[i];
+        int travel = axis == AXIS_H ? X_MAX : Y_MAX;
+        int limit = axis == AXIS_H ? LIM_H_A : LIM_V_A;
+        neck_step(fd, axis, -1, travel + 200, delay, NULL, 0, 0);
+        int st = neck_status(fd);
+        if (st < 0 || !(st & limit)) {
+            fprintf(stderr, "homing failed: %s reference switch not reached\n", axis == AXIS_H ? "pan" : "tilt");
+            return -1;
+        }
+    }
+    *x = *y = 0;
+    neck_step(fd, AXIS_H, 1, tx, delay, x, 0, X_MAX_SOFT);
+    if (*x == tx) neck_step(fd, AXIS_V, 1, ty, delay, y, 0, Y_MAX_SOFT);
+    save_pos(*x, *y);
+    if (*x != tx || *y != ty) {
+        fprintf(stderr, "homing stopped at %d %d before target %d %d\n", *x, *y, tx, ty);
+        return -1;
+    }
+    return 0;
+}
+
 /* ---- commands --------------------------------------------------------------- */
 static int cmd_neck(int argc, char **argv) {
     if (argc < 3) return 1;
     const char *sub = argv[2];
-    int preset_lock=-1;
-    if(!strcmp(sub,"preset") || !strcmp(sub,"move")) {
-        preset_lock=open("/tmp/neck.lock",O_RDWR|O_CREAT,0644);
-        if(preset_lock<0 || flock(preset_lock,LOCK_EX)<0) { if(preset_lock>=0) close(preset_lock); return 4; }
+    int motor_lock=-1, rc=0;
+    if(strcmp(sub,"status")) {
+        motor_lock=open("/tmp/neck.lock",O_RDWR|O_CREAT,0644);
+        if(motor_lock<0 || flock(motor_lock,LOCK_EX)<0) { if(motor_lock>=0) close(motor_lock); return 4; }
     }
     int fd = open_dev("/dev/neck");
     int x = -1, y = -1, have_pos = load_pos(&x, &y) == 0;
@@ -165,17 +201,13 @@ static int cmd_neck(int argc, char **argv) {
         if (have_pos) save_pos(x, y);
         printf("stepped %d/%d limits=0x%x%s\n", done, n, neck_status(fd), have_pos ? "" : " (position unknown)");
     } else if (!strcmp(sub, "home")) {
-        int delay = argc > 3 ? atoi(argv[3]) : DEFAULT_DELAY_US;
-        /* Drive each axis to its 0-side switch, ignoring the software range. */
-        int hx = neck_step(fd, AXIS_H, -1, X_MAX + 200, delay, NULL, 0, 0);
-        int vy = neck_step(fd, AXIS_V, -1, Y_MAX + 200, delay, NULL, 0, 0);
-        x = 0; y = 0; save_pos(x, y);
-        /* Back off into the software range. */
-        neck_step(fd, AXIS_H, 1, X_MIN_SOFT, delay, &x, X_MIN_SOFT - 1, X_MAX_SOFT);
-        neck_step(fd, AXIS_V, 1, Y_MIN_SOFT, delay, &y, Y_MIN_SOFT - 1, Y_MAX_SOFT);
+        int park = argc > 3 && !strcmp(argv[3], "park");
+        int delay = argc > 3 && !park ? atoi(argv[3]) : DEFAULT_DELAY_US;
+        int tx = X_MIN_SOFT, ty = Y_MIN_SOFT;
+        if (park) load_park(&tx, &ty);
+        if (neck_home_to(fd, tx, ty, delay, &x, &y) < 0) rc = 3;
         neck_release(fd);
-        save_pos(x, y);
-        printf("homed (%d h, %d v steps to switches); position=%d %d\n", hx, vy, x, y);
+        if (!rc) printf("homed; position=%d %d\n", x, y);
     } else if (!strcmp(sub, "goto") || !strcmp(sub,"preset") || !strcmp(sub,"move")) {
         int is_preset=!strcmp(sub,"preset"),is_move=!strcmp(sub,"move");
         if (argc < (is_preset || is_move?4:5)) { close(fd); return 1; }
@@ -183,10 +215,10 @@ static int cmd_neck(int argc, char **argv) {
         int tx,ty;
         if(is_move) {
             char *end; long direction=strtol(argv[3],&end,10); int px,py; load_park(&px,&py);
-            if(*end || direction<0 || direction>4 || !camera_move_target((int)direction,x,y,px,py,&tx,&ty)) { close(fd); close(preset_lock); return 1; }
+            if(*end || direction<0 || direction>4 || !camera_move_target((int)direction,x,y,px,py,&tx,&ty)) { close(fd); close(motor_lock); return 1; }
         } else if(is_preset) {
             char *end; long index=strtol(argv[3],&end,10); int px,py; load_park(&px,&py);
-            if(*end || index<0 || index>10 || !camera_preset_target((int)index,px,py,&tx,&ty)) { close(fd); close(preset_lock); return 1; }
+            if(*end || index<0 || index>10 || !camera_preset_target((int)index,px,py,&tx,&ty)) { close(fd); close(motor_lock); return 1; }
         } else { tx=atoi(argv[3]); ty=atoi(argv[4]); }
         int delay = !is_preset && !is_move && argc > 5 ? atoi(argv[5]) : DEFAULT_DELAY_US;
         if (tx < X_MIN_SOFT) tx = X_MIN_SOFT; if (tx > X_MAX_SOFT) tx = X_MAX_SOFT;
@@ -198,8 +230,8 @@ static int cmd_neck(int argc, char **argv) {
         printf("position=%d %d limits=0x%x\n", x, y, neck_status(fd));
     } else { close(fd); return 1; }
     close(fd);
-    if(preset_lock>=0) close(preset_lock);
-    return 0;
+    if(motor_lock>=0) close(motor_lock);
+    return rc;
 }
 
 /* Mirrors /bin/ircut: energise the filter solenoid one way for 500 ms, then stop. */
@@ -445,20 +477,17 @@ static void handle(int c) {
     if (!strcmp(path, "/ptz")) {
         int v, fd = open("/dev/neck", O_RDWR);
         if (fd < 0) { respond(c, 500, "{\"error\":\"open /dev/neck\"}"); return; }
-        flock(lock, LOCK_EX);
+        if (lock < 0 || flock(lock, LOCK_EX) < 0) { close(fd); if (lock >= 0) close(lock); respond(c, 503, "{\"error\":\"motor lock unavailable\"}"); return; }
         int x = -1, y = -1, have = load_pos(&x, &y) == 0;
         int px, py; load_park(&px, &py);
+        int homing = 0;
+        int code = 200;
         if (qparam(q, "setpark", &v) && have) {
             save_park(x, y); px = x; py = y;
         } else if (qparam(q, "home", &v)) {
-            neck_step(fd, AXIS_H, -1, X_MAX + 200, DEFAULT_DELAY_US, NULL, 0, 0);
-            neck_step(fd, AXIS_V, -1, Y_MAX + 200, DEFAULT_DELAY_US, NULL, 0, 0);
-            x = 0; y = 0;
-            neck_step(fd, AXIS_H, 1, X_MIN_SOFT, DEFAULT_DELAY_US, &x, -1, X_MAX_SOFT);
-            neck_step(fd, AXIS_V, 1, Y_MIN_SOFT, DEFAULT_DELAY_US, &y, -1, Y_MAX_SOFT);
-            have = 1;
-            neck_step(fd, AXIS_H, px > x ? 1 : -1, abs(px - x), DEFAULT_DELAY_US, &x, X_MIN_SOFT, X_MAX_SOFT);
-            neck_step(fd, AXIS_V, py > y ? 1 : -1, abs(py - y), DEFAULT_DELAY_US, &y, Y_MIN_SOFT, Y_MAX_SOFT);
+            homing = 1;
+            if (neck_home_to(fd, px, py, DEFAULT_DELAY_US, &x, &y) < 0) code = 500;
+            have = x >= 0 && y >= 0;
         } else if (have) {
             int tx = x, ty = y;
             if (qparam(q, "park", &v)) { tx = px; ty = py; }
@@ -472,11 +501,11 @@ static void handle(int c) {
             neck_step(fd, AXIS_V, ty > y ? 1 : -1, abs(ty - y), DEFAULT_DELAY_US, &y, Y_MIN_SOFT, Y_MAX_SOFT);
         }
         neck_release(fd);
-        if (have) save_pos(x, y);
+        if (have && !homing) save_pos(x, y);
         snprintf(body, sizeof body, "{\"x\":%d,\"y\":%d,\"known\":%s,\"limits\":%d,\"park\":[%d,%d]}", x, y, have ? "true" : "false", neck_status(fd), px, py);
         close(fd);
         flock(lock, LOCK_UN);
-        respond(c, 200, body);
+        respond(c, code, body);
     } else if (!strcmp(path, "/ircut")) {
         const char *mode = strstr(q, "mode=night") ? "night" : strstr(q, "mode=day") ? "day" : NULL;
         if (!mode) { respond(c, 400, "{\"error\":\"mode=day|night\"}"); return; }
@@ -763,7 +792,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[1], "ioctl")) rc = cmd_ioctl(argc, argv);
     }
     if (rc == 1) fprintf(stderr,
-        "usage: hkctl neck status|release|home [delay]|step h|v +|- <n> [delay]|goto <x> <y> [delay]|move <0=center,1=left,2=right,3=up,4=down>\n"
+        "usage: hkctl neck status|release|home [park|delay]|step h|v +|- <n> [delay]|goto <x> <y> [delay]|move <0=center,1=left,2=right,3=up,4=down>\n"
         "       hkctl ircut day|night | hkctl light | hkctl serve [port] | hkctl ioctl <dev> <cmd> [arg]\n");
     return rc;
 }

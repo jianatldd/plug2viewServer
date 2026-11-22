@@ -8,6 +8,7 @@ const out=path.join(root,'.build/service-tests');fs.mkdirSync(out,{recursive:tru
 const cryptoBuild=require('./camd-crypto');
 for(const [name,libs] of [
  ['service-health',[]],
+ ['boot-home',[]],
  ['tls-reload',[...cryptoBuild.flags,cryptoBuild.archive]],
  ['recording-policy',[...cryptoBuild.flags,'camera/src/tls.c','camera/src/google.c',cryptoBuild.archive,'camera/src/bearssl/libbearssl.a']]
 ]) {

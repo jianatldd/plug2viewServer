@@ -52,8 +52,8 @@ The PC-side tools read the address from `config.local.json` (git-ignored; copy
   as default, hold = re-home). Pan travel measured at 4041 steps; software-limited to
   220–3820 (~160° of 180°), tilt 20–1057. The camera is designed to hang from a
   ceiling, so standing on a table its tilt range is almost all "up": level is tilt ≈ 58,
-  saved as the default view. The head remembers its position across reboots and
-  re-syncs whenever it touches an end switch. Don't run the vendor's `/bin/neck` tool —
+  saved as the default view. At boot the head finds its reference switches and moves
+  to the saved default view. Don't run the vendor's `/bin/neck` tool —
   it drives the head into its mechanical stop.
 - Night vision is **entirely hardware-automatic**: a photoresistor switches the IR
   illuminator ring (and the IR-cut filter, if this unit has one). Software can neither

@@ -190,7 +190,9 @@ Policy implemented in `hkctl`: software range 220–3820 on pan (~160° of the 1
 travel) and 20–1057 on tilt, limit bit checked before every step, coils released
 (1022) after each move. `home` drives pan to x=0 and tilt to the bottom switch, then
 backs off into the range; position is persisted in `/tmp/neck.pos` and
-`/mnt/sif/owrt/neck.pos`. `hkctl serve 8081` exposes this as the JSON API the viewer
+`/mnt/sif/owrt/neck.pos`. The boot hook runs `hkctl neck home park` once. It verifies
+both reference switches and returns to the saved view in `/mnt/sif/owrt/park.pos`.
+Its result is in `/tmp/plug2view-boot-home.log`. `hkctl serve 8081` exposes the JSON API the viewer
 page uses; moves are refused until a `home` has established the position.
 
 IR-cut filter: NOT software-controlled on this unit. `hkctl ircut day|night` (ioctl
