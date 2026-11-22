@@ -368,7 +368,20 @@ df /mnt/spinand                               # flash use
   the camera has ~10 MB free at boot and ~3 MB plus reclaimable cache with all
   daemons and a viewer.
 
-## HTTPS (BearSSL)
+## HTTPS
+
+The camera serves TLS 1.3 and TLS 1.2 through Mbed TLS 3.6.8. The WebRTC media
+transport uses DTLS 1.2. The HTTPS listener loads the existing P-256 key and DER
+certificate chain. Reloading the certificate keeps established connections alive.
+Run `node tools/test-https.js` from the LAN to check both TLS versions, certificate
+trust, the viewer, the control proxy and the live fragmented MP4 stream.
+
+In an on-camera trial, Chrome decoded 204 frames of 1280×720 WebRTC video in
+15.3 seconds while a second client completed 38 fresh TLS 1.3 handshakes.
+Chrome reported zero lost video packets. Across 18 one-second samples, the lowest
+free RAM reading (`MemFree`) was 2,712 KiB and the highest daemon RSS was 4,140 KiB.
+
+### Earlier BearSSL implementation
 
 BearSSL 0.6 cross-compiles for mipsel with zig cc without changes (277 files,
 `-DBR_LE_UNALIGNED=0`); the parts linked into camd add ~130 KB. Server profile

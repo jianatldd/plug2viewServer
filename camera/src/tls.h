@@ -1,10 +1,9 @@
-/* TLS layer for camd (BearSSL). See tls.c. */
+/* TLS layer for camd. See tls.c. */
 #ifndef CAMD_TLS_H
 #define CAMD_TLS_H
 #include <stddef.h>
 
 struct tlsconn;
-struct tlsio;
 
 int  tls_init(const char *cert_der_path, const char *key_der_path);   /* 0 on success */
 int  tls_ready(void);
@@ -15,15 +14,12 @@ int  tls_want_events(struct tlsconn *t);                              /* POLLIN/
 int  tls_has_input(struct tlsconn *t);                                /* decrypted bytes already buffered */
 int  tls_recv(struct tlsconn *t, void *buf, size_t n);                /* plaintext in, 0 = none yet */
 int  tls_send(struct tlsconn *t, const void *buf, size_t n);          /* plaintext out, bytes accepted */
-int  tls_closed(struct tlsconn *t);
 void tls_close(struct tlsconn *t);                                    /* start close_notify; keep pumping until tls_flushed() */
 int  tls_flushed(struct tlsconn *t);
-int  tls_error(struct tlsconn *t);
 
 /* blocking wrapper for forked children */
-struct tlsio *tls_blocking(struct tlsconn *t);
-int  tls_blocking_write(struct tlsio *b, const void *p, size_t n);
-int  tls_blocking_read(struct tlsio *b, void *p, size_t n);
-void tls_blocking_finish(struct tlsio *b);
+int  tls_blocking_write(struct tlsconn *t, const void *p, size_t n);
+int  tls_blocking_read(struct tlsconn *t, void *p, size_t n);
+void tls_blocking_finish(struct tlsconn *t);
 
 #endif

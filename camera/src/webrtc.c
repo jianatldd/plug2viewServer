@@ -26,6 +26,7 @@
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/md.h"
+#include "psa/crypto.h"
 #include "srtp.h"
 #include "webrtc-sdp.h"
 
@@ -41,13 +42,10 @@
 #define CACHE 128
 #define MTU 1200
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER, qm = PTHREAD_MUTEX_INITIALIZER;
-/* This 2.6.21 kernel lacks getrandom(); Mbed TLS's /dev/random fallback blocks
- * indefinitely. Use the same kernel CSPRNG device as the working HTTPS server. */
-int mbedtls_hardware_poll(void *ctx, unsigned char *out, size_t len, size_t *olen) {
-    (void)ctx; *olen=0; int fd=open("/dev/urandom",O_RDONLY); if(fd<0) return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
-    while(*olen<len) { ssize_t n=read(fd,out+*olen,len-*olen); if(n<0 && errno==EINTR) continue; if(n<=0) { close(fd); return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED; } *olen+=n; }
-    close(fd); return 0;
-}
+/* File/proxy children inherit active HTTPS keys and the shared PSA key store.
+ * Fork only between worker operations so all crypto mutexes are unlocked. */
+static void before_fork(void) { pthread_mutex_lock(&mu); }
+static void after_fork(void) { pthread_mutex_unlock(&mu); }
 static struct {
     int started, ready, fd, srtp_started;
     unsigned next_id, startup_attempts;
@@ -393,11 +391,12 @@ static int initialize(void) {
     socklen_t alen=sizeof a; if(probe<0) goto fail;
     int ok=!connect(probe,(struct sockaddr *)&a,sizeof a) && !getsockname(probe,(struct sockaddr *)&a,&alen) && inet_ntop(AF_INET,&a.sin_addr,transport.lan,sizeof transport.lan);
     close(probe); if(!ok || a.sin_addr.s_addr==INADDR_ANY) goto fail;
-    startup_error="certificate"; if(!make_certificate()) goto fail;
+    startup_error="certificate"; if(psa_crypto_init()!=PSA_SUCCESS || !make_certificate()) goto fail;
     startup_error="SRTP"; if(srtp_init()!=srtp_err_status_ok) goto fail;
     transport.srtp_started=1;
     startup_error="DTLS configuration";
     if(mbedtls_ssl_config_defaults(&transport.conf,MBEDTLS_SSL_IS_SERVER,MBEDTLS_SSL_TRANSPORT_DATAGRAM,MBEDTLS_SSL_PRESET_DEFAULT)) goto fail;
+    mbedtls_ssl_conf_max_tls_version(&transport.conf,MBEDTLS_SSL_VERSION_TLS1_2);
     static const int ciphers[]={MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,0};
     static const mbedtls_ssl_srtp_profile profiles[]={MBEDTLS_TLS_SRTP_AES128_CM_HMAC_SHA1_80,MBEDTLS_TLS_SRTP_UNSET};
     mbedtls_ssl_conf_ciphersuites(&transport.conf,ciphers); mbedtls_ssl_conf_rng(&transport.conf,mbedtls_ctr_drbg_random,&transport.rng);
@@ -408,8 +407,6 @@ static int initialize(void) {
     mbedtls_ssl_conf_cert_req_ca_list(&transport.conf,MBEDTLS_SSL_CERT_REQ_CA_LIST_DISABLED);
     if(mbedtls_ssl_conf_own_cert(&transport.conf,&transport.cert,&transport.key) || mbedtls_ssl_conf_dtls_srtp_protection_profiles(&transport.conf,profiles)) goto fail;
     mbedtls_ssl_conf_handshake_timeout(&transport.conf,500,4000);
-    struct addrinfo hint={.ai_family=AF_INET,.ai_socktype=SOCK_DGRAM},*ai=NULL;
-    if(!getaddrinfo(transport.host,NULL,&hint,&ai)) { inet_ntop(AF_INET,&((struct sockaddr_in *)ai->ai_addr)->sin_addr,transport.public_ip,sizeof transport.public_ip); freeaddrinfo(ai); }
     startup_error="UDP socket";
     transport.fd=socket(AF_INET,SOCK_DGRAM,0); if(transport.fd<0) goto fail;
     int size=256*1024; setsockopt(transport.fd,SOL_SOCKET,SO_SNDBUF,&size,sizeof size);
@@ -423,17 +420,22 @@ fail:
 static void *worker(void *unused) {
     (void)unused; unsigned char *frame=NULL;
     for(;;) {
-        pthread_mutex_lock(&mu); unsigned attempt=++transport.startup_attempts; pthread_mutex_unlock(&mu);
+        pthread_mutex_lock(&mu);
+        unsigned attempt=++transport.startup_attempts;
         if(initialize()) {
-            frame=malloc(AU_MAX); if(frame) break;
-            startup_error="frame buffer"; cleanup_initialization();
+            frame=malloc(AU_MAX);
+            if(!frame) { startup_error="frame buffer"; cleanup_initialization(); }
         }
+        pthread_mutex_unlock(&mu);
+        if(frame) break;
         fprintf(stderr,"webrtc: initialization failed at %s; retry in %d ms (attempt %u)\n",startup_error,RTC_STARTUP_RETRY_MS,attempt);
         /* No wall-clock dependency: NTP may step the clock after Wi-Fi joins.
          * Local WebRTC uses the SDP fingerprint, not CA certificate dates. */
         uint64_t deadline=monotonic_ms()+RTC_STARTUP_RETRY_MS, now;
         while((now=monotonic_ms())<deadline) poll(NULL,0,(int)(deadline-now));
     }
+    struct addrinfo hint={.ai_family=AF_INET,.ai_socktype=SOCK_DGRAM},*ai=NULL;
+    if(!getaddrinfo(transport.host,NULL,&hint,&ai)) { inet_ntop(AF_INET,&((struct sockaddr_in *)ai->ai_addr)->sin_addr,transport.public_ip,sizeof transport.public_ip); freeaddrinfo(ai); }
     pthread_mutex_lock(&mu); transport.ready=1; pthread_mutex_unlock(&mu);
     fprintf(stderr,"webrtc: ready (UDP %d, ICE-lite, H264, max %d peers)\n",RTC_PORT,RTC_MAX_SESSIONS);
     for(;;) {
@@ -480,6 +482,9 @@ static void *worker(void *unused) {
 int rtc_init(const char *host) {
     if(transport.started) return 1;
     if(!host || strlen(host)>=sizeof transport.host) return 0;
+    static int registered;
+    if(!registered && pthread_atfork(before_fork, after_fork, after_fork)) return 0;
+    registered=1;
     strcpy(transport.host,host); pthread_t t; pthread_attr_t attr; pthread_attr_init(&attr); pthread_attr_setstacksize(&attr,256*1024);
     int rc=pthread_create(&t,&attr,worker,NULL); pthread_attr_destroy(&attr); if(rc) { fprintf(stderr,"webrtc: pthread_create=%d\n",rc); return 0; }
     pthread_detach(t); transport.started=1; return 1;

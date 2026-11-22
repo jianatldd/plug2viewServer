@@ -19,7 +19,7 @@
  *   /api/<...>               relayed to hkctl serve on localhost
  * With -c user:pass every URL needs HTTP basic auth (loopback is exempt).
  *
- * Build: zig cc -target mipsel-linux-musleabi -mcpu=mips32 -Os -static -s -o camd camd.c tls.c bearssl/libbearssl.a
+ * Build: see tools/build-webrtc.js and tools/build.js.
  * Usage: camd [-d /dev/video1] [-j /dev/video0] [-p 8080] [-w /www] [-s /media/sda1/plug2view]
  *             [-c user:pass] [-l 60|50|0] [-a 8081] [-t 8443 -C cert.der -K key.der]   (HTTPS, optional)
  */
@@ -587,14 +587,14 @@ static void cli_close(struct client *c) {
 /* Socket I/O through TLS when the client is HTTPS. Returns bytes, 0 = would block /
  * nothing yet, -1 = closed or error. */
 static int cli_recv(struct client *c, void *buf, size_t n) {
-    if (c->tls) { int r = tls_closed(c->tls) ? -1 : tls_recv(c->tls, buf, n); if (r > 0) c->activity = time(NULL); return r; }
+    if (c->tls) { int r = tls_recv(c->tls, buf, n); if (r > 0) c->activity = time(NULL); return r; }
     ssize_t r = read(c->fd, buf, n);
     if (r > 0) { c->activity = time(NULL); return (int)r; }
     if (r == 0) return -1;
     return (errno == EAGAIN || errno == EINTR) ? 0 : -1;
 }
 static int cli_send(struct client *c, const void *p, size_t n) {
-    if (c->tls) { int r = tls_closed(c->tls) ? -1 : tls_send(c->tls, p, n); if (r > 0) c->activity = time(NULL); return r; }
+    if (c->tls) { int r = tls_send(c->tls, p, n); if (r > 0) c->activity = time(NULL); return r; }
     ssize_t w = write(c->fd, p, n);
     if (w >= 0) { c->activity = time(NULL); return (int)w; }
     return (errno == EAGAIN || errno == EINTR) ? 0 : -1;
@@ -647,7 +647,7 @@ static void send_file_forked(struct client *c, const char *full) {
     if (fork() == 0) {
         alarm(900); fcntl(c->fd, F_SETFL, 0);
         char h[300]; int hl = snprintf(h, sizeof h, "HTTP/1.0 200 OK\r\nConnection: close\r\nContent-Type: %s\r\nContent-Length: %ld\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n\r\n", ctype_of(full), (long)len);
-        struct tlsio *tio = c->tls ? tls_blocking(c->tls) : NULL;
+        struct tlsconn *tio = c->tls;
         if (tio) tls_blocking_write(tio, h, hl); else wr(c->fd, h, hl);
         static unsigned char buf[16384]; ssize_t r;
         while ((r = read(fd, buf, sizeof buf)) > 0) {
@@ -666,7 +666,7 @@ static void proxy_api(struct client *c, const char *raw, int rawlen, const char 
     int s = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(ctl_port), .sin_addr.s_addr = htonl(0x7f000001) };
     fcntl(c->fd, F_SETFL, 0);
-    struct tlsio *tio = c->tls ? tls_blocking(c->tls) : NULL;
+    struct tlsconn *tio = c->tls;
     if (connect(s, (struct sockaddr *)&a, sizeof a) < 0) {
         const char *m = "HTTP/1.0 502 Bad Gateway\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"error\":\"control API offline\"}";
         if (tio) { tls_blocking_write(tio, m, strlen(m)); tls_blocking_finish(tio); } else write(c->fd, m, strlen(m));
@@ -983,7 +983,7 @@ int main(int argc, char **argv) {
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = INADDR_ANY };
     if (bind(lfd, (struct sockaddr *)&a, sizeof a) < 0 || listen(lfd, 8) < 0) die("listen");
     fcntl(lfd, F_SETFL, O_NONBLOCK);
-    /* optional HTTPS listener (BearSSL) */
+    /* Optional HTTPS listener. */
     int tfd = -1;
     if (tls_port > 0 && tls_cert && tls_key && tls_init(tls_cert, tls_key) == 0) {
         tfd = socket(AF_INET, SOCK_STREAM, 0); setsockopt(tfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -1041,7 +1041,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < MAXCLI; i++) if (cli[i].fd >= 0) {
             struct pollfd *p = NULL; for (int m = firstcli; m < np; m++) if (pf[m].fd == cli[i].fd) { p = &pf[m]; break; }
             /* A request can span the HTTP header buffer while its remaining
-             * body is already decrypted in BearSSL. No new socket event will
+             * body is already decrypted in the TLS library. No new socket event will
              * arrive for those bytes: drain them before waiting again. */
             if (!p || (!p->revents && !(cli[i].phase == P_REQ && cli[i].tls && tls_has_input(cli[i].tls)))) continue;
             if (p->revents & (POLLERR | POLLHUP | POLLNVAL)) { cli_close(&cli[i]); continue; }

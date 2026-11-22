@@ -3,7 +3,7 @@
 // https://ziglang.org/download/ (Windows zip), then:
 //
 //   node tools/build.js [--zig <path-to-zig(.exe)>] [camd|hkctl|vidcap|bearssl ...]
-// Add --webrtc for camd after running tools/build-webrtc.js (pinned DTLS/SRTP).
+// Build camd dependencies with tools/build-webrtc.js first. Add --webrtc for media.
 //
 // Zig is found from --zig, $ZIG, or `zig` on PATH. BearSSL (https://bearssl.org, MIT) is
 // built from its source tree into camera/src/bearssl/libbearssl.a when asked for
@@ -13,6 +13,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const cryptoBuild = require('./camd-crypto');
 
 const root = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -31,7 +32,9 @@ function cc(args, label) {
 }
 
 for (const t of want) {
-  if (t === 'camd') cc(['-Icamera/src', ...(webrtc ? ['-DP2V_WEBRTC', '-DMBEDTLS_CONFIG_FILE="webrtc-mbedtls.h"', '-I.build/webrtc/mbedtls/include', '-I.build/webrtc/libsrtp/include', '-pthread'] : []), '-o', 'camera/payload/camd', 'camera/src/camd.c', 'camera/src/tls.c', 'camera/src/google.c', ...(webrtc ? ['camera/src/webrtc.c', '.build/webrtc/libwebrtc.a'] : []), 'camera/src/bearssl/libbearssl.a', '-Wl,--gc-sections'], 'camd');
+  if (t === 'camd') cc([...cryptoBuild.flags, ...(webrtc ? ['-DP2V_WEBRTC', '-I.build/webrtc/libsrtp/include', 'camera/src/webrtc.c'] : []),
+    '-o', 'camera/payload/camd', 'camera/src/camd.c', 'camera/src/tls.c', 'camera/src/google.c',
+    cryptoBuild.archive, 'camera/src/bearssl/libbearssl.a', '-Wl,--gc-sections'], 'camd');
   else if (t === 'hkctl') cc(['-o', 'camera/payload/hkctl', 'camera/src/hkctl.c'], 'hkctl');
   else if (t === 'vidcap') cc(['-o', 'camera/payload/vidcap', 'camera/src/vidcap.c'], 'vidcap');
   else if (t === 'bearssl') {

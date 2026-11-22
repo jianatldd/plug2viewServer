@@ -1,4 +1,4 @@
-// Convert a public EC P-256 certificate chain + matching private key for BearSSL.
+// Convert a public EC P-256 certificate chain and matching private key for camd.
 // This prepares local files only; deployment is separate.
 // node tools/prepare-public-cert.js --chain fullchain.pem --key privkey.pem
 'use strict';

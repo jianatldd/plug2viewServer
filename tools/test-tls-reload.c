@@ -12,7 +12,7 @@ int main(int argc,char **argv) {
     assert(tls_init("/tmp/plug2view-no-such-cert",argv[2])==-1&&active==good&&tls_ready());
     assert(tls_init(argv[1],argv[1])==-1&&active==good);
     struct tlsconn *fresh=tls_accept(-1);assert(fresh&&fresh->config==good);
-    assert(br_ssl_engine_current_state(&old->cc.eng)&BR_SSL_RECVREC);
+    assert(tls_want_events(old)==POLLIN);
     tls_free(old);tls_free(fresh);assert(active->refs==1);
     puts("PASS: certificate reload keeps existing connections; invalid reload retains good config");return 0;
 }

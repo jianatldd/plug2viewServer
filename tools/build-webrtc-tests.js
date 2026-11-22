@@ -6,10 +6,11 @@ const root=path.resolve(__dirname,'..'),args=process.argv.slice(2);
 const zig=args.includes('--zig')?args[args.indexOf('--zig')+1]:process.env.ZIG||'zig';
 const out=path.join(root,'.build/webrtc-tests');fs.mkdirSync(out,{recursive:true});
 const base=['cc','-target','mipsel-linux-musleabi','-mcpu=mips32','-Os','-static','-s','-Icamera/src'];
-const media=['-DP2V_WEBRTC','-DMBEDTLS_CONFIG_FILE="webrtc-mbedtls.h"','-I.build/webrtc/mbedtls/include','-I.build/webrtc/libsrtp/include','-pthread'];
+const cryptoBuild=require('./camd-crypto');
+const media=['-DP2V_WEBRTC',...cryptoBuild.flags,'-I.build/webrtc/libsrtp/include'];
 for(const [name,flags,libs] of [
- ['startup',media,['.build/webrtc/libwebrtc.a']],
- ['sessions',media,['.build/webrtc/libwebrtc.a']],
+ ['startup',media,[cryptoBuild.archive]],
+ ['sessions',media,[cryptoBuild.archive]],
  ['signaling',['-DP2V_WEBRTC'],['camera/src/bearssl/libbearssl.a']],
  ['sdp',['-UNDEBUG'],[]]
 ]) {

@@ -99,7 +99,7 @@ HomeKit and Matter need hardware feasibility checks, and the documented Alexa
 WebRTC route requires a cloud signaling endpoint.
 
 - **`main`** — current: H.264 live view (WebRTC with MP4/MSE fallback), MP4 motion recordings
-  from the module's hardware encoder, and **HTTPS** (BearSSL built into `camd`).
+  from the module's hardware encoder, and **HTTPS with TLS 1.3 and TLS 1.2**.
 - **`mjpg-video`** branch — the earlier MJPEG version (`mjpgd`: MJPEG live stream that
   every browser plays as a plain `<img>`, AVI motion recordings, no decoder needed). Kept
   for anyone who prefers MJPEG or has a browser without Media Source Extensions:
@@ -112,8 +112,8 @@ camera/
   payload/        binaries pushed to the camera: camd + hkctl (ours, static), vidcap (probe
                   tool) and a static BusyBox 1.31 (busybox-mipsel) handy for debugging only
   src/camd.c      H.264 live/HTTP(S) server + MP4 recorder (V4L2 2 buffers, poll loop)
-  src/tls.c/.h    HTTPS layer on BearSSL (non-blocking engine + blocking helper for children)
-  src/bearssl/    BearSSL 0.6 headers and the mipsel static library (rebuild: tools/build.js bearssl)
+  src/tls.c/.h    Mbed TLS HTTPS listener and blocking I/O for forked downloads and API requests
+  src/bearssl/    BearSSL 0.6 headers and MIPS library used for Google token signing
   src/vidcap.c    probe: dump N seconds of raw frames from a V4L2 device
   install.sh      runs ON the camera: copies files to /mnt/sif/owrt, installs boot hook
   uninstall.sh    runs ON the camera: removes everything, re-enables hkipc at boot

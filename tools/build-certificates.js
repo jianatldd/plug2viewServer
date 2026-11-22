@@ -9,12 +9,13 @@ function run(exe,a){const r=spawnSync(exe,a,{cwd:root,encoding:'utf8',maxBuffer:
 const deps=[['uacme','ndilieto/uacme','upstream/latest','625445e2c316bbf7ce2ef70f3cfb56c00c3bfd7c'],['curl','curl/curl','curl-8_23_0','3163ec065643ba20709f190111f42c3e1fe95273']];
 fs.mkdirSync(dir,{recursive:true});
 for(const [name,repo,tag,commit]of deps){const dest=path.join(dir,name);if(!fs.existsSync(dest)&&args.includes('--fetch')){fs.mkdirSync(dest,{recursive:true});run('git',['-C',dest,'init']);run('git',['-C',dest,'remote','add','origin',`https://github.com/${repo}.git`]);run('git',['-C',dest,'fetch','--depth','1','origin',commit]);run('git',['-C',dest,'checkout','--detach','FETCH_HEAD']);}if(run('git',['-C',dest,'rev-parse','HEAD'])!==commit)throw Error(name+' revision mismatch');if(run('git',['-C',dest,'status','--porcelain','--untracked-files=no']))throw Error(name+' source modified');}
-const mb=path.join(root,'.build/webrtc/mbedtls');
-if(run('git',['-C',mb,'rev-parse','HEAD'])!=='068ff080b369adfac81509f9b57b2afabaf82dc5')throw Error('Mbed TLS revision mismatch');
+const cryptoBuild=require('./camd-crypto');
+const mb=path.join(root,cryptoBuild.source);
+if(run('git',['-C',mb,'rev-parse','HEAD'])!==cryptoBuild.revision)throw Error('Mbed TLS revision mismatch');
 const common=['-target','mipsel-linux-musleabi','-mcpu=mips32','-Os','-ffunction-sections','-fdata-sections'];
 const inc=['-I'+path.join(root,'camera/src'),'-I'+path.join(mb,'include'),'-DMBEDTLS_CONFIG_FILE="cert-mbedtls.h"'];
 const objdir=path.join(dir,'obj');fs.mkdirSync(objdir,{recursive:true});
-const hash=crypto.createHash('sha256').update(fs.readFileSync('camera/src/cert-mbedtls.h')).update(fs.readFileSync('camera/src/webrtc-mbedtls.h')).digest('hex');
+const hash=crypto.createHash('sha256').update(cryptoBuild.revision).update(fs.readFileSync('camera/src/cert-mbedtls.h')).update(fs.readFileSync('camera/src/webrtc-mbedtls.h')).digest('hex');
 const jobs=fs.readdirSync(path.join(mb,'library')).filter(f=>f.endsWith('.c')).map(f=>path.join(mb,'library',f));jobs.push(path.join(root,'camera/src/cert-entropy.c'));
 const objects=jobs.map(f=>path.join(objdir,path.basename(f)+'.o'));
 const pending=jobs.map((src,i)=>({src,obj:objects[i],hash:crypto.createHash('sha256').update(hash).update(fs.readFileSync(src)).digest('hex')})).filter(j=>!fs.existsSync(j.obj)||!fs.existsSync(j.obj+'.hash')||fs.readFileSync(j.obj+'.hash','utf8')!==j.hash);
