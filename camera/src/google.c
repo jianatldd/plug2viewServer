@@ -3,6 +3,9 @@
  * HMAC authenticated, expire after an hour, and authorize /hls/ only. Passwords,
  * authorization codes and tokens are never logged. */
 #include "google.h"
+#include "google-motion.h"
+#include <unistd.h>
+#include <errno.h>
 #include "webrtc.h"
 #include "bearssl/inc/bearssl.h"
 #include <stdio.h>
@@ -68,6 +71,9 @@ static int valid_token(const char *s, char type) {
     token(type, exp, expected); return equal(s, expected);
 }
 static int rotate_generation(void) {
+    /* Stop outbound reports on unlink or account replacement, until SYNC. */
+    if(!strcmp(g.statefile,"/mnt/sif/owrt/google.conf.state") &&
+       unlink(HOMEGRAPH_LINK) && errno!=ENOENT) return 0;
     char next[65], tmp[540]; if (!random_hex(next)) return 0;
     snprintf(tmp, sizeof tmp, "%s.tmp", g.statefile);
     FILE *f = fopen(tmp, "w"); if (!f) return 0;
@@ -130,7 +136,7 @@ int google_header(const char *headers, const char *name, char *out, size_t cap) 
     }
     return found;
 }
-static int unhex(int c) { if (c >= '0' && c <= '9') return c - '0'; c = tolower(c); return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+#include "google-json.h"
 int google_param(const char *form, const char *key, char *out, size_t cap) {
     out[0] = 0; size_t kl = strlen(key); int found = 0;
     for (const char *p = form; p && *p; ) {
@@ -155,80 +161,6 @@ static void encode(const char *s, char *out) {
 }
 int google_stream_token(const char *query, char *out, size_t cap) { return google_param(query, "token", out, cap) && valid_token(out, 's'); }
 
-/* Bounded JSON parser. Tokens retain exact JSON spelling so requestId can be echoed
- * without interpolation or unescaping. Reject malformed JSON, excess nesting and
- * duplicate object keys instead of matching command names inside arbitrary strings. */
-struct jt { int start, end, next, count; char type; };
-struct jp { const char *s; int pos, n; struct jt t[256]; };
-static void ws(struct jp *p) { while (strchr(" \t\r\n", p->s[p->pos]) && p->s[p->pos]) p->pos++; }
-static int value(struct jp *p, int depth) {
-    ws(p); if (depth > 16 || p->n >= 256) return -1;
-    int i = p->n++; struct jt *t = &p->t[i]; t->start = p->pos; t->type = p->s[p->pos++]; t->count = 0;
-    if (t->type == '{' || t->type == '[') {
-        char end = t->type == '{' ? '}' : ']'; ws(p);
-        if (p->s[p->pos] != end) for (;;) {
-            if (t->type == '{') {
-                ws(p); if (p->s[p->pos] != '"') return -1;
-                int k = value(p, depth + 1); if (k < 0) return -1;
-                for (int j = i + 1; j < k; j = p->t[p->t[j].next].next)
-                    if (p->t[j].end - p->t[j].start == p->t[k].end - p->t[k].start && !memcmp(p->s + p->t[j].start, p->s + p->t[k].start, p->t[k].end - p->t[k].start)) return -1;
-                ws(p); if (p->s[p->pos++] != ':') return -1;
-            }
-            if (value(p, depth + 1) < 0) return -1; t->count++; ws(p);
-            if (p->s[p->pos] == end) break;
-            if (p->s[p->pos++] != ',') return -1;
-        }
-        p->pos++;
-    } else if (t->type == '"') {
-        while (p->s[p->pos] && p->s[p->pos] != '"') {
-            unsigned char c = p->s[p->pos++]; if (c < 32) return -1;
-            if (c == '\\') {
-                c = p->s[p->pos++]; if (!c || !strchr("\"\\/bfnrtu", c)) return -1;
-                if (c == 'u') for (int j = 0; j < 4; j++) { if (!p->s[p->pos] || unhex(p->s[p->pos++]) < 0) return -1; }
-            }
-        }
-        if (p->s[p->pos++] != '"') return -1;
-    } else {
-        p->pos--;
-        if (!strncmp(p->s + p->pos, "true", 4) || !strncmp(p->s + p->pos, "null", 4)) p->pos += 4;
-        else if (!strncmp(p->s + p->pos, "false", 5)) p->pos += 5;
-        else {
-            if (p->s[p->pos] == '-') p->pos++;
-            if (p->s[p->pos] == '0') p->pos++;
-            else { if (!isdigit((unsigned char)p->s[p->pos])) return -1; while (isdigit((unsigned char)p->s[p->pos])) p->pos++; }
-            if (p->s[p->pos] == '.') { p->pos++; if (!isdigit((unsigned char)p->s[p->pos])) return -1; while (isdigit((unsigned char)p->s[p->pos])) p->pos++; }
-            if (p->s[p->pos] == 'e' || p->s[p->pos] == 'E') { p->pos++; if (p->s[p->pos] == '+' || p->s[p->pos] == '-') p->pos++; if (!isdigit((unsigned char)p->s[p->pos])) return -1; while (isdigit((unsigned char)p->s[p->pos])) p->pos++; }
-        }
-    }
-    t->end = p->pos; t->next = p->n; return i;
-}
-static int jeq(struct jp *p, int i, const char *s) { return i >= 0 && p->t[i].type == '"' && p->t[i].end - p->t[i].start == (int)strlen(s) + 2 && !memcmp(p->s + p->t[i].start + 1, s, strlen(s)); }
-static int field(struct jp *p, int i, const char *key) {
-    if (i < 0 || p->t[i].type != '{') return -1;
-    for (int j = i + 1; j < p->t[i].next; j = p->t[p->t[j].next].next) if (jeq(p, j, key)) return p->t[j].next;
-    return -1;
-}
-static int single(struct jp *p, int i) { return i >= 0 && p->t[i].type == '[' && p->t[i].count == 1 ? i + 1 : -1; }
-static int contains(struct jp *p, int i, const char *s) {
-    if (i < 0 || p->t[i].type != '[') return 0;
-    for (int j = i + 1; j < p->t[i].next; j = p->t[j].next) if (jeq(p, j, s)) return 1;
-    return 0;
-}
-/* SDP is ASCII; accept JSON escaping without interpreting keys or commands. */
-static int jtext(struct jp *p, int i, char *out, size_t cap) {
-    if (i < 0 || p->t[i].type != '"') return 0; size_t n = 0;
-    for (int k = p->t[i].start + 1; k < p->t[i].end - 1; k++) {
-        unsigned c = (unsigned char)p->s[k];
-        if (c == '\\') {
-            c = p->s[++k];
-            if (c == 'r') c = '\r'; else if (c == 'n') c = '\n'; else if (c == 't') c = '\t';
-            else if (c == 'u') { c = 0; for (int z = 0; z < 4; z++) c = c * 16 + unhex(p->s[++k]); }
-            else if (c != '"' && c != '\\' && c != '/') return 0;
-        }
-        if (!c || c > 127 || n + 1 >= cap) return 0; out[n++] = c;
-    }
-    out[n] = 0; return 1;
-}
 static int json_quote(const char *s, char *out, size_t cap) {
     size_t n = 0; if (cap < 3) return 0; out[n++] = '"';
     for (; *s; s++) {

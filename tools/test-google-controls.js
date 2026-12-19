@@ -67,12 +67,24 @@ async function testMovement() {
  console.log('PASS: repeated Right, Left, Up, Down match website 120-step moves; Center returns to saved view; capture stayed live during '+polls+' position polls');
 }
 (async()=>{
- const sync=await intent('SYNC');assert.equal(sync.devices.length,1);
+ const sync=await intent('SYNC');assert.equal(sync.devices.length,2);
+ const sensor=sync.devices[1];
+ assert.equal(sensor.id,'plug2view-motion-active');
+ assert.equal(sensor.type,'action.devices.types.SENSOR');
+ assert.deepEqual(sensor.traits,['action.devices.traits.OnOff']);
+ assert.equal(sensor.attributes.queryOnlyOnOff,true);
+ assert.equal(typeof sensor.willReportState,'boolean');
  assert.equal(sync.devices[0].id,'plug2view');assert.deepEqual(sync.devices[0].traits,['action.devices.traits.CameraStream','action.devices.traits.Toggles','action.devices.traits.Modes']);
  assert.deepEqual(sync.devices[0].attributes.availableToggles.map(t=>t.name),['recording','motion_detection']);
  assert.equal(sync.devices[0].attributes.commandOnlyModes,true);
  assert.deepEqual(sync.devices[0].attributes.availableModes[0].settings.map(s=>s.setting_name),['center','left','right','up','down']);
  const states=await query(sync.devices.map(d=>d.id));for(const s of Object.values(states))assert.equal(s.status,'SUCCESS');
+ assert.equal(typeof states[sensor.id].on,'boolean');
+ const write=await intent('EXECUTE',{commands:[switchCommand(sensor.id,true)]});
+ assert.equal(write.commands[0].errorCode,'functionNotSupported');
+ const health=(await request('/?action=status')).json;
+ assert.ok(health.frame_age_ms<3000);
+ console.log('PASS: read-only motion sensor, active='+states[sensor.id].on+', willReportState='+sensor.willReportState+', armed='+states.plug2view.currentToggleSettings.motion_detection+', live capture, WebRTC ready='+health.webrtc?.ready);
  for(const state of Object.values(states.plug2view.currentToggleSettings))assert.equal(typeof state,'boolean');
  assert.equal(states.plug2view.currentModeSettings,undefined);
  const unauthorized=await request('/google/fulfillment',{requestId:'unauthorized',inputs:[{intent:'action.devices.EXECUTE',payload:{commands:[toggleCommand({recording:true})]}}]},'Bearer wrong');assert.equal(unauthorized.status,401);

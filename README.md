@@ -72,6 +72,7 @@ are visual estimates; extended-session stability remains to be tested. HLS
 playback also works but had an estimated 4–5 second delay.
 Google Home exposes one Camera device with Recording and Motion Detection
 toggle actions and direction actions: Left, Right, Up, Down, and Center.
+A separate read-only sensor can trigger [private motion alerts in Google Home](docs/google-home.md#motion-alerts-in-google-home) with the optional on-camera reporter.
 Say “sync my devices” after upgrading, then try “turn on recording for Camera” or
 “set Camera position to center.” For exact phrases such as “camera look left,”
 create a Google Home voice routine that sets Camera position to Left.
@@ -324,7 +325,7 @@ node tools/camera-shell.js -c "cat /tmp/camd.log"
 The WebRTC build advertises WebRTC and HLS, preferring WebRTC when the receiver
 offers it. The integration exposes one camera with motion/recording toggles and
 four relative direction actions plus Center. It does not provide Google video history,
-notifications, directional buttons inside Google's camera viewer, two-way audio,
+native camera notifications, directional buttons inside Google's camera viewer, two-way audio,
 Matter pairing, or public-distribution certification. See
 [the full Google Home guide](docs/google-home.md) for validation and limitations.
 
@@ -359,6 +360,13 @@ fails to start, it restores the previous configuration. It uploads configuration
 and startup scripts; firmware builds and certificate tools are installed
 separately. `--render` only generates private files under `.build/config/`.
 
+For [motion alerts](docs/google-home.md#motion-alerts-in-google-home), import the
+Google service account once with `node tools/configure.js --import-homegraph <file>`.
+Back up `config.local.json` securely. It contains the private key in plain text.
+The camera import cannot recover that key. The reporter installer reads it
+directly from the central config and encrypts it before transfer. Run
+`node tools/install-homegraph.js` separately when restoring or rotating the key.
+
 Do not maintain separate copies in `camera/google.conf` or `camera/duckdns.conf`
 after migrating. Generated native files remain necessary on the camera, but the
 JSON is the source for the next apply. Motion/Wi-Fi changes made through the
@@ -384,6 +392,7 @@ apply does not deliberately reconnect the current Wi-Fi connection.
 | `google.CLIENT_ID`, `CLIENT_SECRET` | OAuth credentials matching the Google Developer Console; secret minimum 32 characters. |
 | `google.LOGIN_USER`, `LOGIN_PASSWORD` | Plug2View account-linking login; separate from the website login. Password minimum six characters. Changing it does not revoke existing tokens. |
 | `google.TOKEN_KEY` | Exactly 64 hexadecimal characters. Preserve for ordinary updates; replacing it invalidates existing tokens and requires relinking. |
+| `homegraph.serviceAccount` | Optional Google service account JSON object for motion reporting. Defaults to `null`. Excluded from native config rendering. |
 | `ddns.enabled` | Enables scheduled DuckDNS public-address updates. |
 | `ddns.HOSTNAME`, `TOKEN` | Full DuckDNS hostname and its account token. Also used for Let's Encrypt DNS-01 validation. |
 | `ddns.updateIntervalSeconds` | Send a DuckDNS update even when the IP is unchanged: `300` seconds by default, allowed `60`–`86400` (one day). |

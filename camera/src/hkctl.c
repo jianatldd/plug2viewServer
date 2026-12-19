@@ -716,11 +716,12 @@ static int cmd_motion(int argc, char **argv) {
         } else if (recording) {
             local_get(port, "/?action=rec&stop=1&tag=motion", resp, sizeof resp); recording = 0;
         }
-        FILE *f = fopen(MOTION_STATE, "w");
-        if (f) { fprintf(f, "{\"enabled\":%s,\"active\":%s,\"mask\":%d,\"events\":%u,\"saved\":%u,\"last_event\":%ld,"
-                            "\"threshold\":%d,\"zones\":%d,\"confirm\":%d,\"suppressed\":%s}\n",
+        FILE *f = fopen(MOTION_STATE ".next", "w");
+        if (f) { int ok=fprintf(f, "{\"enabled\":%s,\"active\":%s,\"mask\":%d,\"events\":%u,\"saved\":%u,\"last_event\":%ld,"
+                            "\"threshold\":%d,\"zones\":%d,\"confirm\":%d,\"suppressed\":%s,\"sample_ms\":%lld}\n",
                          m.on ? "true" : "false", now < active_until ? "true" : "false", mask < 0 ? 0 : mask, events, saved, (long)last_event,
-                         m.threshold, m.zones, m.confirm, suppressed?"true":"false"); fclose(f); }
+                         m.threshold, m.zones, m.confirm, suppressed?"true":"false",recording_clock_ms())>0;
+                 if (!fclose(f) && ok) rename(MOTION_STATE ".next",MOTION_STATE); }
         motion_heartbeat();
         usleep(500000);                           /* 2 polls/s: ~1 s to trigger with confirm=2 */
     }

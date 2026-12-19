@@ -17,6 +17,7 @@ stop() {
     rm -f /tmp/hk-watch/mjpg            # otherwise cron restarts us within a minute
     rm -f /tmp/hk-watch/certificates
     rm -f /tmp/plug2view-watch/video.failed /tmp/plug2view-watch/controls.failed /tmp/plug2view-watch/motion.failed
+    killall p2v-report 2>/dev/null
     killall camd 2>/dev/null
     killall mjpgd mjpg_streamer 2>/dev/null   # daemons of earlier versions (upgrade path)
     killall hkctl 2>/dev/null
@@ -37,6 +38,10 @@ start_services() {
     [ -f $BASE/motion.conf ] || printf 'MOTION=0\nTHRESHOLD=273\nZONES=511\nCONFIRM=2\n' > $BASE/motion.conf
     pgrep -f 'hkctl motion' >/dev/null || \
         $BASE/bin/hkctl daemon /tmp/motion.log $BASE/bin/hkctl motion $PORT
+    reporter=/media/sda1/plug2view/.certificates/p2v-report
+    if [ "${GOOGLE_ENABLED:-1}" = 1 ] && [ -s "$BASE/google.conf" ] && [ -s "$BASE/homegraph.enc" ] && [ -x "$reporter" ]; then
+        pgrep p2v-report >/dev/null || $BASE/bin/hkctl daemon /tmp/homegraph.log "$reporter"
+    fi
 }
 
 # Missing processes restart on the next check. Running processes must fail twice

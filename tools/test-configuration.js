@@ -1,6 +1,6 @@
 // Offline validation/rendering tests with synthetic credentials only.
 'use strict';
-const assert=require('assert/strict'),{defaults,normalize,render,parseConf}=require('./configuration');
+const assert=require('assert/strict'),{defaults,normalize,render,parseConf,homegraphConfig}=require('./configuration');
 for(const ddns of [false,true])for(const le of [false,true]) {
   const c=structuredClone(defaults);
   c.ddns={...c.ddns,enabled:ddns,HOSTNAME:'example-camera.duckdns.org',TOKEN:'example-test-token'};
@@ -28,4 +28,15 @@ const google={enabled:true,PROJECT_ID:'example-project',PUBLIC_ORIGIN:'https://c
 const ready=normalize({...c,google});assert.equal(ready.google.TOKEN_KEY,google.TOKEN_KEY);
 assert.equal(parseConf(render(ready)['google.conf']).TOKEN_KEY,google.TOKEN_KEY);
 assert.throws(()=>normalize({...ready,google:{...google,TOKEN_KEY:'invalid'}}),/TOKEN_KEY/);
+const account={type:'service_account',project_id:google.PROJECT_ID,client_email:'test@example-project.iam.gserviceaccount.com',
+  private_key:require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({format:'pem',type:'pkcs8'})};
+const withAccount=serviceAccount=>({...ready,homegraph:{serviceAccount}});
+assert.throws(()=>homegraphConfig(ready),/--import-homegraph/);
+assert.deepEqual(homegraphConfig(withAccount(account)).serviceAccount,account);
+assert.deepEqual(render(withAccount(account)),render(ready),'Home Graph credentials must never enter native config files');
+assert.throws(()=>normalize(withAccount({...account,project_id:'another-project'})),/PROJECT_ID/);
+assert.throws(()=>normalize(withAccount({...account,private_key:'do-not-print'})),
+  e=>e.message.includes('private_key')&&!e.message.includes('do-not-print'));
+assert.throws(()=>normalize(withAccount({})),/serviceAccount/);
+console.log('PASS: optional Home Graph credentials, project matching, private key validation and render isolation');
 console.log('PASS: independent schedule flags, defaults, secret-safe validation, shell quoting, preserved Google credentials');

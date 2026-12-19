@@ -1,10 +1,27 @@
-// node tools/configure.js --import | --check | --render | --apply
+// node tools/configure.js --import | --import-homegraph <file> | --check | --render | --apply
 // Import reads camera settings privately. Apply uploads config/scripts only.
 'use strict';
 const fs=require('fs'),path=require('path'),os=require('os'),crypto=require('crypto');
 const {spawn,spawnSync}=require('child_process');
 const settings=require('./configuration'),{cameraAddress}=require('./config');
-const args=process.argv.slice(2),mode=args.find(x=>['--import','--check','--render','--apply'].includes(x));
+const args=process.argv.slice(2),mode=args.find(x=>['--import','--import-homegraph','--check','--render','--apply'].includes(x));
+function importHomegraph(current,file) {
+  if(!file || file.startsWith('--'))throw Error('Specify a service account JSON file after --import-homegraph');
+  let account;
+  try { account=JSON.parse(fs.readFileSync(file,'utf8')); }
+  catch { throw Error('Cannot read service account JSON'); }
+  const next={...current,homegraph:{...current.homegraph,serviceAccount:account}};
+  settings.homegraphConfig(next);
+  const target=path.join(settings.root,'config.local.json');
+  const tmp=target+'.'+crypto.randomUUID()+'.tmp';
+  try {
+    fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n',{flag:'wx',mode:0o600});
+    if(!require('node:util').isDeepStrictEqual(settings.readLocal(tmp),next))
+      throw Error('Configuration verification failed');
+    fs.renameSync(tmp,target);
+  } finally { fs.rmSync(tmp,{force:true}); }
+  console.log('Saved homegraph.serviceAccount in config.local.json. Source file unchanged. No camera changes.');
+}
 function shell(camera,command,timeout=30000) {
   const r=spawnSync(process.execPath,[path.join(__dirname,'camera-shell.js'),'--camera',camera,'--timeout',String(timeout),'-c',command],{encoding:'utf8',timeout:timeout+5000});
   if(r.status)throw Error('Camera configuration command failed; no credentials printed');
@@ -80,8 +97,9 @@ async function apply(c) {
 }
 (async()=>{
   if(mode==='--import'){importSettings();return;}
-  if(!mode)throw Error('Usage: node tools/configure.js --import | --check | --render | --apply');
+  if(!mode)throw Error('Usage: node tools/configure.js --import | --import-homegraph <file> | --check | --render | --apply');
   const raw=settings.readLocal();if(raw.schemaVersion!==1)throw Error('First import the current camera with --import, or copy config.local.example.json');
+  if(mode==='--import-homegraph'){importHomegraph(raw,args[args.indexOf(mode)+1]);return;}
   const c=settings.normalize(raw);
   if(mode==='--apply')await apply(c);
   else if(mode==='--render'){settings.writeRendered(c);console.log('Rendered private camera configs under .build/config/');}

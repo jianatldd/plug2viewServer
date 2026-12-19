@@ -6,6 +6,8 @@ const defaults={
   schemaVersion:1,camera:'',pc:'',telnet:{username:'admin',password:'admin'},
   server:{PORT:8080,TLS_PORT:8443,CTL_PORT:8081,H264_DEVICE:'/dev/video1',DEVICE:'/dev/video0',PLFREQ:60,TZ:'EST5EDT,M3.2.0,M11.1.0',SAVE_DIR:'/media/sda1/plug2view',CREDENTIALS:'',TLS_CERT:'',TLS_KEY:''},
   google:{enabled:false,PROJECT_ID:'',PUBLIC_ORIGIN:'',CLIENT_ID:'plug2view-google',CLIENT_SECRET:'',LOGIN_USER:'owner',LOGIN_PASSWORD:'',TOKEN_KEY:''},
+  // Keep the downloaded account outside google, which is rendered to google.conf.
+  homegraph:{serviceAccount:null},
   ddns:{enabled:false,HOSTNAME:'',TOKEN:'',updateIntervalSeconds:300},
   letsEncrypt:{enabled:false,checkIntervalSeconds:86400,retryIntervalSeconds:3600,renewBeforeDays:30},
   motion:{MOTION:0,THRESHOLD:273,ZONES:511,CONFIRM:2},
@@ -51,6 +53,8 @@ function normalize(input) {
     if(out.google.LOGIN_PASSWORD.length<6)bad('google.LOGIN_PASSWORD');
     if(!/^[a-f0-9]{64}$/i.test(out.google.TOKEN_KEY))bad('google.TOKEN_KEY');
   }
+  if(out.homegraph.serviceAccount!==null)
+    require('./homegraph-key').validateAccount(out.homegraph.serviceAccount,out.google);
   text('ddns.HOSTNAME',out.ddns.HOSTNAME,253);text('ddns.TOKEN',out.ddns.TOKEN,128);
   if(out.ddns.enabled||out.letsEncrypt.enabled) {
     if(!/^[a-z0-9-]+\.duckdns\.org$/.test(out.ddns.HOSTNAME))bad('ddns.HOSTNAME');
@@ -103,4 +107,9 @@ function googleConfig(file) {
   if(c.google){const {enabled,...g}=normalize(c).google;return g;}
   return parseConf(fs.readFileSync(path.join(root,'camera/google.conf'),'utf8'));
 }
-module.exports={root,defaults,readLocal,normalize,parseConf,render,writeRendered,googleConfig};
+function homegraphConfig(input=readLocal()) {
+  const {google,homegraph:{serviceAccount}}=normalize(input);
+  if(!serviceAccount)throw Error('Run node tools/configure.js --import-homegraph <service-account.json> first');
+  return {google,serviceAccount};
+}
+module.exports={root,defaults,readLocal,normalize,parseConf,render,writeRendered,googleConfig,homegraphConfig};

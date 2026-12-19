@@ -1,6 +1,9 @@
 # Local, machine/network-specific settings (camera address, Wi-Fi password) — never commit.
 config.local.json*
 .config.local.json*
+# Home Graph provisioning files, even if saved outside .build/
+homegraph.json
+homegraph.enc
 camera/wifi.conf*
 camera/.wifi.conf*
 !camera/wifi.conf.example

@@ -1,5 +1,12 @@
-/* Legacy IDs remain executable while Google refreshes cached metadata. Only the
- * camera is advertised; its toggles and position mode own all new commands. */
+/* Legacy IDs remain executable. Never reuse the writable arming switch ID
+ * for the new read-only motion sensor. */
+static int report_enabled(void) {
+    if(strcmp(g.statefile,"/mnt/sif/owrt/google.conf.state") || access(HOMEGRAPH_KEY,R_OK) ||
+       access(HOMEGRAPH_BIN,X_OK) || access(HOMEGRAPH_CA,R_OK)) return 0;
+    if(!access(HOMEGRAPH_LINK,F_OK)) return 1;
+    FILE *f=fopen(HOMEGRAPH_LINK,"w");
+    return f && !fclose(f);
+}
 static const struct { const char *id,*name; int preset; } google_devices[]={
     {"plug2view-motion","Plug2View Motion Detection",-1},
     {"plug2view-recording","Plug2View Recording",-1},
@@ -72,7 +79,10 @@ static void fulfill(const char *body,int online,struct google_response *r) {
             ADD("%s{\"setting_name\":\"%s\",\"setting_values\":[{\"setting_synonym\":[%s],\"lang\":\"en\"}]}",i?",":"",google_positions[i].name,google_positions[i].synonyms);
         /* Viewer moves can invalidate a previously requested preset. Do not
          * claim a queried mode or completed movement from a cached target. */
-        ADD("],\"ordered\":false}],\"commandOnlyModes\":true,\"queryOnlyModes\":false},\"deviceInfo\":{\"manufacturer\":\"Plug2View\",\"model\":\"HK camera\",\"swVersion\":\"experimental-actions-1\"}}]}}"); return;
+        ADD("],\"ordered\":false}],\"commandOnlyModes\":true,\"queryOnlyModes\":false},\"deviceInfo\":{\"manufacturer\":\"Plug2View\",\"model\":\"HK camera\",\"swVersion\":\"experimental-actions-1\"}},");
+        ADD("{\"id\":\"" MOTION_SENSOR_ID "\",\"type\":\"action.devices.types.SENSOR\","
+            "\"traits\":[\"action.devices.traits.OnOff\"],\"name\":{\"name\":\"Plug2View Motion\"},"
+            "\"willReportState\":%s,\"attributes\":{\"queryOnlyOnOff\":true}}]}}",report_enabled()?"true":"false"); return;
     }
     if(jeq(&p,intent,"action.devices.QUERY")) {
         int devices=field(&p,payload,"devices");
@@ -83,13 +93,15 @@ static void fulfill(const char *body,int online,struct google_response *r) {
         for(int d=devices+1;d<p.t[devices].next;d=p.t[d].next) {
             char name[65],quoted[132]; jtext(&p,field(&p,d,"id"),name,sizeof name); json_quote(name,quoted,sizeof quoted);
             int index=google_device_index(name),state=0,motion=0,recording=0; const char *err=NULL;
-            if(index<0 && strcmp(name,"plug2view")) err="deviceNotFound";
+            int sensor=!strcmp(name,MOTION_SENSOR_ID);
+            if(sensor) err=control_callback(GOOGLE_MOTION_ACTIVE,-1,&state);
+            else if(index<0 && strcmp(name,"plug2view")) err="deviceNotFound";
             else if(!online) err="deviceOffline";
             else if(index>=0) err=control_callback(index==0?GOOGLE_MOTION:index==1?GOOGLE_RECORDING:GOOGLE_PRESET,-1,&state);
             else err=google_toggle_state(&motion,&recording);
-            ADD("%s%s:{\"online\":%s,\"status\":\"%s\"",first?"":",",quoted,online?"true":"false",err?"ERROR":"SUCCESS"); first=0;
+            ADD("%s%s:{\"online\":%s,\"status\":\"%s\"",first?"":",",quoted,(sensor?!err:online)?"true":"false",err?"ERROR":"SUCCESS"); first=0;
             if(err) ADD(",\"errorCode\":\"%s\"",err);
-            else if(index>=0) ADD(",\"on\":%s",index<2 && state?"true":"false");
+            else if(sensor || index>=0) ADD(",\"on\":%s",index<2 && state?"true":"false");
             else ADD(",\"currentToggleSettings\":{\"motion_detection\":%s,\"recording\":%s}",motion?"true":"false",recording?"true":"false");
             ADD("}");
         }
@@ -127,7 +139,8 @@ static void fulfill(const char *body,int online,struct google_response *r) {
                 char *result=strstr(response.body,"\"commands\":[");
                 if(response.code==200 && result) { result+=12; size_t n=strlen(result); if(n>=3) { ADD("%s%.*s",first?"":",",(int)n-3,result); first=0; continue; } }
                 err="hardError";
-            } else if(index<0 && strcmp(name,"plug2view")) err="deviceNotFound";
+            } else if(!strcmp(name,MOTION_SENSOR_ID)) err="functionNotSupported";
+            else if(index<0 && strcmp(name,"plug2view")) err="deviceNotFound";
             else if(!online) err="deviceOffline";
             for(;!err && e<p.t[execution].next;e=p.t[e].next) {
                 int command=field(&p,e,"command"),params=field(&p,e,"params");

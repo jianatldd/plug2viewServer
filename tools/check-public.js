@@ -27,24 +27,27 @@ function localValues(obj,prefix,defaults=configDefaults) {
   for(const [key,value]of Object.entries(obj)) {
     if(key.startsWith('_'))continue;
     if(value&&typeof value==='object')localValues(value,prefix+'.'+key,defaults?.[key]);
-    else if(value!==defaults?.[key] && /^(?:camera|pc|username|password|CLIENT_SECRET|LOGIN_PASSWORD|TOKEN_KEY|HOSTNAME|TOKEN|SSID|PASS|CREDENTIALS|PUBLIC_ORIGIN)$/.test(key)) {
+    else if(value!==defaults?.[key] && /^(?:camera|pc|username|password|CLIENT_SECRET|LOGIN_PASSWORD|TOKEN_KEY|HOSTNAME|TOKEN|SSID|PASS|CREDENTIALS|PUBLIC_ORIGIN|private_key|private_key_id|client_email|client_id)$/.test(key)) {
       add(prefix+'.'+key,value);
+      if(key==='private_key')add('JSON-escaped service account key',JSON.stringify(value).slice(1,-1));
       if(key==='PUBLIC_ORIGIN')try{add('configured public hostname',new URL(value).hostname);}catch{}
       if(key==='CREDENTIALS'&&value)add('encoded website credentials',Buffer.from(value).toString('base64'));
     }
   }
 }
-if(fs.existsSync('config.local.json')) localValues(JSON.parse(fs.readFileSync('config.local.json','utf8')),'config.local.json');
+if(fs.existsSync('config.local.json')) localValues(require('./configuration').readLocal(),'config.local.json');
 add('local home directory',os.homedir());
 add('local home directory',os.homedir().replaceAll('\\','/'));
 function privatePath(file) {
+  if(/(?:^|\/)homegraph\.(?:json|enc)$/i.test(file))return true;
   return /^(?:\.?config\.local\.json|camera\/(?:\.?google\.conf|\.?duckdns\.conf|\.?wifi\.conf|tls\/)|\.build\/)/.test(file) && file!=='camera/wifi.conf.example';
 }
 function scan(data,where) {
   for(const {label,bytes}of patterns)if(data.includes(bytes))findings.add(where+' contains '+label);
-  if(data.includes(Buffer.from('-----BEGIN PRIVATE KEY-----')) || data.includes(Buffer.from('-----BEGIN EC PRIVATE KEY-----')) || data.includes(Buffer.from('-----BEGIN RSA PRIVATE KEY-----'))) {
-    // Source code may name PEM markers; flag complete PEM blocks instead.
-    if(/-----BEGIN (?:EC |RSA )?PRIVATE KEY-----[\r\n]+[A-Za-z0-9+/=\r\n]+-----END (?:EC |RSA )?PRIVATE KEY-----/.test(data.toString())) findings.add(where+' contains a private key');
+  if(data.includes(Buffer.from('PRIVATE KEY-----'))) {
+    // Check PEM blocks in files and in JSON strings, including unrelated keys.
+    const text=data.toString().replace(/\\r|\\n/g,'\n');
+    if(/-----BEGIN ((?:EC |RSA |DSA |ENCRYPTED |OPENSSH )?PRIVATE KEY)-----[\r\n]+[A-Za-z0-9+/=\r\n]+-----END \1-----/.test(text)) findings.add(where+' contains a private key');
   }
 }
 function blobs(entries,scope) {

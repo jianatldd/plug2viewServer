@@ -487,12 +487,126 @@ the redirect after form submission, so restricting `form-action` to `'self'`
 alone prevents successful linking.
 
 Public API advertises one camera with recording/motion toggle actions and five
-direction settings. Legacy switch/scene IDs remain accepted for cached commands.
+direction settings, plus a read-only motion sensor. Legacy switch/scene IDs remain accepted for cached commands.
 QUERY/EXECUTE accept bounded batches of up to 16 device targets; each execution
 group can contain up to four commands, with at most one stream request per batch.
-It does not implement Google video history, notifications, directional controls
-inside Google's camera viewer, two-way audio, Report State,
+It does not implement Google video history, native camera notifications, directional controls
+inside Google's camera viewer, two-way audio,
 Matter pairing or certification for public distribution.
+
+## Motion alerts in Google Home
+
+**Plug2View Camera** has a Motion detection toggle. Turning it on also arms
+motion-triggered SD recording. **Plug2View Motion** is a separate read-only
+sensor (`plug2view-motion-active`). It follows the confirmed event in
+the `state.active` field of `/api/motion`, including the five-second post-roll. Manual
+recording, changing settings and moving the camera do not constitute motion.
+The detector suppresses motion during motor movement and settling. A missing
+or stale sample marks the sensor offline.
+
+### Install the optional reporter
+
+Use the linked camera's Google Cloud project. Enable the HomeGraph API and
+create a dedicated service account with a JSON key. Import the downloaded file
+once with the following command, substituting its path if needed.
+
+```powershell
+node tools/configure.js --import-homegraph .build/homegraph.json
+node tools/configure.js --check
+```
+
+The importer stores the complete account under `homegraph.serviceAccount` in
+the ignored `config.local.json`. It validates the project and key before replacing
+that section and leaves the download untouched. After verifying the import,
+remove the extra download and keep an encrypted backup of `config.local.json`.
+Skip the import when restoring from that backup. The camera's OAuth login
+cannot authorize [Report State](https://developers.home.google.com/cloud-to-cloud/integration/report-state).
+
+Use Node 22, the WebRTC and certificate build dependencies described in this
+guide, a mounted SD card, and the installed certificate maintenance CA bundle.
+The firmware deployment briefly restarts video. Check for recordings first.
+
+```powershell
+node tools/build.js --zig .build/zig-x86_64-windows-0.14.1/zig.exe --webrtc camd hkctl homegraph test-homegraph test-google-controls
+node tools/test-homegraph.js
+node tools/deploy-google.js
+node tools/install-homegraph.js
+node tools/homegraph-check.js --sync --devices
+node tools/test-google-controls.js
+```
+
+The isolated tests use synthetic credentials in camera RAM. The installer
+encrypts the minimum service account fields before transfer using a key
+derived from the existing camera TOKEN_KEY. It verifies the staged reporter
+can authenticate with Google before replacing the running reporter.
+The encrypted file lives in flash at `/mnt/sif/owrt/homegraph.enc`. The
+executable lives under `/media/sda1/plug2view/.certificates`. Protect the
+camera, SD card and LAN. Anyone with root access to the camera can recover
+the credential. After changing TOKEN_KEY, run the installer again. For key
+rotation, import the new JSON, run `node tools/install-homegraph.js`, verify
+reporting, then revoke the old key in Google Cloud.
+
+The reporter waits for SYNC, pushes the initial sensor state and subsequent
+changes, and stops reporting on unlink. It refreshes the OAuth token and
+retries failures with backoff, reconciling the latest state. Short events
+during network outages can be missed. The watchdog restarts missing processes
+on its next check. Diagnostic errors go to `/tmp/homegraph.log`. The latest report attempt
+is recorded in RAM at `/tmp/homegraph.status`. Check for `http=200` and
+the expected online and motion values.
+Without the reporter credentials, the sensor supports QUERY only. The camera's
+own toggles remain queryable without push reporting.
+
+### Create the phone alert
+
+1. In the Google Home phone app, open **Home > All devices > Plug2View Motion**.
+   Choose **Settings > Room or Placement** in the same home as the camera. In the camera viewer, enable **Motion**.
+2. Open [Google Home Automations](https://home.google.com/automations) for that
+   home. Choose **Add new**. Use the editor's device and member suggestions
+   to replace both placeholders below. Keep the explicit member list for a
+   private alert. Omitting it notifies the whole home.
+3. Validate, activate and save. Enable Google Home notifications on the phone.
+   Walk through an enabled zone, then wait for motion to clear. Check
+   `node tools/homegraph-check.js` for the current state and the automation
+   history for the run. Registration alone does not prove starter eligibility.
+
+```yaml
+metadata:
+  name: Plug2View motion alert
+  description: Send a private phone notification when the camera detects motion.
+automations:
+  - starters:
+      - type: device.state.OnOff
+        state: on
+        is: true
+        suppressFor: 60sec
+        device: Plug2View Motion - Room
+    actions:
+      - type: home.command.Notification
+        title: Plug2View motion detected
+        body: The camera detected movement.
+        members:
+          - member@example.com
+```
+
+
+The on-camera deployment passed a live walk test. One confirmed motion event
+started an SD recording. Home Graph reported the sensor on, the automation
+log showed the starter passed, and the selected member confirmed phone delivery.
+The camera then reported idle with HTTP 200.
+
+### Check a missing alert
+
+- In the authenticated viewer, check `/api/motion`. The event counter should
+  increase once per confirmed event. It resets when the motion worker restarts.
+  Check the zone mask, threshold, confirmation count and suppression flag if
+  the counter stays flat. A higher numeric threshold reduces sensitivity.
+- Check `/tmp/homegraph.status` for the last report and the script editor's
+  **Execution logs** for a true transition. The subsequent false transition
+  should fail the starter check. This is expected when movement ends.
+- If Google ran the routine, verify its single recipient, then check
+  [Google Home notifications](https://support.google.com/googlehome/answer/7161371?hl=en)
+  and operating system notification permission. Delivery to the phone cannot
+  be inferred from a successful Home Graph response.
 
 ## Motion, recording, and position controls
 
@@ -572,7 +686,7 @@ reports the recording toggle Off. The status endpoint includes
 Recording stops on
 restart and retains the existing recorder sample-limit/capture-idle safeguards.
 Motion arming persists across restart. State is queried and returned in command
-responses; push Report State is not implemented.
+responses. Only the separate motion sensor supports Report State.
 
 All software pan/tilt movement (website buttons, presets, homing, and `hkctl neck`
 commands) suppresses motion-triggered recording during motor steps and for seven
@@ -601,7 +715,7 @@ thirteen switches. Right 1 and Original reached the exact targets, off did not
 move the motor, and capture stayed live during nine position polls. Google Home
 tile discovery and operation were subsequently confirmed in testing.
 
-The current isolated regression checks one advertised camera, recording/motion
+The current isolated regression checks the camera and motion sensor, recording/motion
 toggles, Center and all four relative jogs, repeated moves, travel bounds,
 invalid/offline/busy requests, cached legacy commands, and the stream response.
 Its complete SYNC JSON is also parsed and checked separately on the host.

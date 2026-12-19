@@ -35,6 +35,15 @@ for (const t of want) {
   if (t === 'camd') cc([...cryptoBuild.flags, ...(webrtc ? ['-DP2V_WEBRTC', '-I.build/webrtc/libsrtp/include', 'camera/src/webrtc.c'] : []),
     '-o', 'camera/payload/camd', 'camera/src/camd.c', 'camera/src/tls.c', 'camera/src/google.c',
     cryptoBuild.archive, 'camera/src/bearssl/libbearssl.a', '-Wl,--gc-sections'], 'camd');
+  else if (t === 'homegraph' || t === 'test-homegraph') {
+    const cert = '.build/certificates';
+    cc(['-Icamera/src', '-I'+cryptoBuild.source+'/include', '-DMBEDTLS_CONFIG_FILE="cert-mbedtls.h"',
+      '-I'+cert+'/curl/include', '-ffunction-sections', '-fdata-sections',
+      t==='homegraph'?'camera/src/homegraph.c':'tools/test-homegraph.c',
+      cert+'/curl-build/lib/libcurl.a', cert+'/libcerttls.a', '-Wl,--gc-sections',
+      '-o', t==='homegraph'?cert+'/p2v-report':'.build/test-homegraph'], t);
+  }
+  else if (t === 'test-google-controls') cc(['tools/test-google-controls.c','camera/src/bearssl/libbearssl.a','-o','.build/test-google-controls'],t);
   else if (t === 'hkctl') cc(['-o', 'camera/payload/hkctl', 'camera/src/hkctl.c'], 'hkctl');
   else if (t === 'vidcap') cc(['-o', 'camera/payload/vidcap', 'camera/src/vidcap.c'], 'vidcap');
   else if (t === 'bearssl') {

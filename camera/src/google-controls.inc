@@ -1,5 +1,6 @@
 /* camd-side control callback. Recording stays on the capture thread; slow motor
  * movement runs in hkctl, sharing its lock with the browser control API. */
+#include "google-motion.h"
 static pid_t google_preset_pid;
 static int google_last_preset=-1;
 static int control_position(const char *path,int *x,int *y) {
@@ -8,6 +9,11 @@ static int control_position(const char *path,int *x,int *y) {
 }
 static const char *google_camera_control(enum google_control_kind kind,int value,int *state) {
     *state=0;
+    if(kind==GOOGLE_MOTION_ACTIVE) {
+        if(value!=-1) return "functionNotSupported";
+        *state=google_motion_active();
+        return *state<0?"deviceOffline":NULL;
+    }
     if(kind==GOOGLE_RECORDING) {
         rec_expire();
         if(value==1 && !rec_manual) {

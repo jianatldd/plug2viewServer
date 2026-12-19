@@ -5,11 +5,12 @@
 #include <assert.h>
 #include "../camera/src/google.c"
 #include "../camera/src/camera-presets.h"
-static int motion,recording,last_preset=-1,calls;
+static int active,motion,recording,last_preset=-1,calls;
 static enum google_control_kind last_kind;
 static const char *preset_error;
 static const char *control(enum google_control_kind kind,int v,int *state) {
     if(v>=0) { calls++;last_kind=kind; }
+    if(kind==GOOGLE_MOTION_ACTIVE) { assert(v==-1); *state=active; return active<0?"deviceOffline":NULL; }
     if(kind==GOOGLE_MOTION) { if(v>=0) motion=v; *state=motion; }
     else if(kind==GOOGLE_RECORDING) { if(v>=0) recording=v; *state=recording; }
     else { if(v>=0) { if(preset_error) return preset_error; last_preset=v; } *state=0; }
@@ -30,7 +31,8 @@ int main(int argc,char **argv) {
     run("{\"requestId\":\"test\",\"inputs\":[{\"intent\":\"action.devices.SYNC\"}]}",1);
     if(argc==2 && !strcmp(argv[1],"--sync")) { puts(response.body);return 0; }
     int devices=0;const char *cursor=response.body;
-    while((cursor=strstr(cursor,"\"id\":"))) { devices++;cursor++; }assert(devices==1);
+    while((cursor=strstr(cursor,"\"id\":"))) { devices++;cursor++; }assert(devices==2);
+    assert(strstr(response.body,MOTION_SENSOR_ID) && strstr(response.body,"\"queryOnlyOnOff\":true"));
     assert(!strstr(response.body,"Day") && !strstr(response.body,"Night"));
     assert(!strstr(response.body,"SCENE") && !strstr(response.body,"sceneReversible"));
     int switches=0;
@@ -40,6 +42,12 @@ int main(int argc,char **argv) {
     assert(strstr(response.body,"action.devices.traits.Toggles") && strstr(response.body,"action.devices.traits.Modes"));
     assert(strstr(response.body,"\"commandOnlyModes\":true") && strstr(response.body,"\"Center\""));
     for(unsigned i=0;i<sizeof google_positions/sizeof *google_positions;i++) assert(strstr(response.body,google_positions[i].name));
+    const char *sensor_query="{\"requestId\":\"q\",\"inputs\":[{\"intent\":\"action.devices.QUERY\",\"payload\":{\"devices\":[{\"id\":\"" MOTION_SENSOR_ID "\"}]}}]}";
+    active=1; run(sensor_query,1); assert(strstr(response.body,"\"on\":true") && !motion);
+    active=0; run(sensor_query,1); assert(strstr(response.body,"\"on\":false"));
+    active=-1; run(sensor_query,1); assert(strstr(response.body,"deviceOffline") && strstr(response.body,"\"online\":false"));
+    run("{\"requestId\":\"write\",\"inputs\":[{\"intent\":\"action.devices.EXECUTE\",\"payload\":{\"commands\":[{\"devices\":[{\"id\":\"" MOTION_SENSOR_ID "\"}],\"execution\":[{\"command\":\"action.devices.commands.OnOff\",\"params\":{\"on\":true}}]}]}}]}",1);
+    assert(strstr(response.body,"functionNotSupported") && !calls && !motion);
     run("{\"requestId\":\"query\",\"inputs\":[{\"intent\":\"action.devices.QUERY\",\"payload\":{\"devices\":[{\"id\":\"plug2view\"},{\"id\":\"plug2view-motion\"},{\"id\":\"plug2view-recording\"},{\"id\":\"unknown\"}]}}]}",1);
     assert(strstr(response.body,"deviceNotFound") && strstr(response.body,"\"on\":false"));
     const char *batch="{\"requestId\":\"batch\",\"inputs\":[{\"intent\":\"action.devices.EXECUTE\",\"payload\":{\"commands\":[{\"devices\":[{\"id\":\"plug2view-motion\"},{\"id\":\"plug2view-recording\"}],\"execution\":[{\"command\":\"action.devices.commands.OnOff\",\"params\":{\"on\":true}}]}]}}]}";

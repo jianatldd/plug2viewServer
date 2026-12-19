@@ -29,6 +29,9 @@
     "LOGIN_PASSWORD": "",
     "TOKEN_KEY": ""
   },
+  "homegraph": {
+    "serviceAccount": null
+  },
   "ddns": {
     "enabled": false,
     "HOSTNAME": "YOUR_SUBDOMAIN.duckdns.org",

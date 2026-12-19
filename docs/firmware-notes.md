@@ -22,7 +22,7 @@ firmware details, and pitfalls to avoid.
 - Stock service exposed: **telnet (23)**, factory-default login `admin`/`admin`, root shell.
 - UDP listeners from the cloud client: 5000 (`LANPORT`), 543, 39, 2627, 357.
 - Vendor stack in `/mnt/sif` (= `/mnt/spinand/sif`):
-  - `bin/hkipc <device-id> <device-password> lixun.scc21.net 8080` — P2P cloud client;
+  - `bin/hkipc <device-id> <device-password> <server> 8080` — P2P cloud client;
     the per-unit id/password are in `/mnt/sif/hkclient.conf` (`USER=`/`PASSWD=`), servers
     `lixun.scc21.net`, `hk1..8.uipcam.net`.
     Owns the sensor, PTZ, IR-cut, SD recording, FTP/NAS upload.
