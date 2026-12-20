@@ -8,6 +8,7 @@ const defaults={
   google:{enabled:false,PROJECT_ID:'',PUBLIC_ORIGIN:'',CLIENT_ID:'plug2view-google',CLIENT_SECRET:'',LOGIN_USER:'owner',LOGIN_PASSWORD:'',TOKEN_KEY:''},
   // Keep the downloaded account outside google, which is rendered to google.conf.
   homegraph:{serviceAccount:null},
+  mqtt:{enabled:false,host:'',port:1883,deviceId:'plug2view',username:'',password:''},
   ddns:{enabled:false,HOSTNAME:'',TOKEN:'',updateIntervalSeconds:300},
   letsEncrypt:{enabled:false,checkIntervalSeconds:86400,retryIntervalSeconds:3600,renewBeforeDays:30},
   motion:{MOTION:0,THRESHOLD:273,ZONES:511,CONFIRM:2},
@@ -50,7 +51,16 @@ function normalize(input) {
   if(out.server.CREDENTIALS && (!/^[^:]+:.+$/.test(out.server.CREDENTIALS)||Buffer.byteLength(out.server.CREDENTIALS)>90))bad('server.CREDENTIALS');
   if(!!out.server.TLS_CERT!==!!out.server.TLS_KEY)bad('server.TLS_CERT/TLS_KEY');
   for(const k of ['TLS_CERT','TLS_KEY','SAVE_DIR','H264_DEVICE','DEVICE'])if(out.server[k]&&!/^\/[a-zA-Z0-9_./-]+$/.test(out.server[k]))bad('server.'+k);
-  for(const group of ['google','ddns','letsEncrypt'])if(typeof out[group].enabled!=='boolean')bad(group+'.enabled');
+  for(const group of ['google','ddns','letsEncrypt','mqtt'])if(typeof out[group].enabled!=='boolean')bad(group+'.enabled');
+  const mqtt=out.mqtt;
+  text('mqtt.host',mqtt.host,15);
+  if((mqtt.enabled||mqtt.host) && (!require('node:net').isIPv4(mqtt.host) ||
+     !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(mqtt.host)))bad('mqtt.host');
+  integer('mqtt.port',mqtt.port,1,65535);
+  text('mqtt.deviceId',mqtt.deviceId,23);
+  if(!/^[a-z][a-z0-9_]*$/.test(mqtt.deviceId))bad('mqtt.deviceId');
+  text('mqtt.username',mqtt.username,64);text('mqtt.password',mqtt.password,128);
+  if(!!mqtt.username!==!!mqtt.password)bad('mqtt.username/password');
   for(const [k,v]of Object.entries(out.google))if(k!=='enabled')text('google.'+k,v,k==='PUBLIC_ORIGIN'?255:127);
   if(out.google.enabled) {
     if(!/^[a-z][a-z0-9-]{4,62}$/.test(out.google.PROJECT_ID))bad('google.PROJECT_ID');
@@ -83,6 +93,12 @@ function normalize(input) {
   }
   return out;
 }
+// Kept separate from the camera's shell configs. The tiny publisher reads
+// five bounded lines as data. A disabled integration never exports a secret.
+function mqttConfig(input) {
+  const m=normalize(input).mqtt;
+  return m.enabled?[m.host,m.port,m.deviceId,m.username,m.password,''].join('\n'):'';
+}
 function parseConf(data) {
   const out={};
   for(const line of data.split(/\r?\n/)) {
@@ -101,6 +117,7 @@ function render(input) {
   const {enabled,...google}=c.google;
   return {
     'mjpg.conf':shell({...c.server,GOOGLE_ENABLED:enabled?1:0}),
+    'mqtt.conf':mqttConfig(c),
     'google.conf':plain(google),
     'duckdns.conf':plain({HOSTNAME:c.ddns.HOSTNAME,TOKEN:c.ddns.TOKEN}),
     'motion.conf':plain(c.motion),'wifi.conf':shell(c.wifi),'wifi.conf.backup':shell(c.wifiBackup),
@@ -123,4 +140,4 @@ function homegraphConfig(input=readLocal()) {
   if(!serviceAccount)throw Error('Run node tools/configure.js --import-homegraph <service-account.json> first');
   return {google,serviceAccount};
 }
-module.exports={root,defaults,readLocal,validCameraAddress,normalize,parseConf,render,writeRendered,googleConfig,homegraphConfig};
+module.exports={root,defaults,readLocal,validCameraAddress,normalize,mqttConfig,parseConf,render,writeRendered,googleConfig,homegraphConfig};

@@ -148,6 +148,13 @@ docs/
   firmware-notes.md  everything learned about the hardware/firmware, incl. the traps
 ```
 
+## Home Assistant alongside Google Home
+
+Use the [Home Assistant setup guide](home-assistant/README.md) for motion alerts
+via HTTPS polling without a broker, or build the optional MQTT publisher for
+push updates and automatic motion sensor discovery. Both paths leave the
+Google Home account link in place. MQTT is disabled by default.
+
 ## SD card: manual snapshots and motion recording
 
 A FAT32 card in the slot is mounted at `/media/sda1` (by `sd.sh`, at boot and checked

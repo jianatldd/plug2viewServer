@@ -1,0 +1,22 @@
+# Home Assistant package. Use the camera's existing HTTPS viewer credentials.
+# Keep secrets in Home Assistant's secrets.yaml, never in this file.
+binary_sensor:
+  - platform: rest
+    name: Plug2View Motion
+    unique_id: plug2view_rest_motion
+    device_class: motion
+    resource: !secret plug2view_motion_url
+    authentication: basic
+    username: !secret plug2view_username
+    password: !secret plug2view_password
+    verify_ssl: true
+    scan_interval: 2
+    timeout: 4
+    availability: >-
+      {{ value_json is mapping and value_json.state is mapping
+         and value_json.state.active is boolean and value_json.state.enabled is boolean
+         and value_json.state.suppressed is boolean and value_json.config_enabled is boolean }}
+    value_template: >-
+      {{ value_json is mapping and value_json.state is mapping
+         and value_json.config_enabled == true and value_json.state.enabled == true
+         and value_json.state.active == true and value_json.state.suppressed == false }}

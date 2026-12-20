@@ -57,15 +57,20 @@ async function apply(c) {
   const contents=settings.render(c);
   for(const [name,source] of Object.entries({'start.sh':'start.sh','maintain.sh':'certificates-maintain.sh','wifi.sh':'wifi.sh'}))
     contents[name]=fs.readFileSync(path.join(settings.root,'camera',source),'utf8').replace(/\r\n/g,'\n');
+  if(c.mqtt.enabled) {
+    const binary=path.join(settings.root,'.build/p2v-mqtt');
+    if(!fs.existsSync(binary))throw Error('Build the MQTT publisher first with node tools/build.js mqtt');
+    contents['p2v-mqtt']=fs.readFileSync(binary);
+  }
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'plug2view-config-'));
   let server;
   try {
     for(const [name,data]of Object.entries(contents))fs.writeFileSync(path.join(dir,name),data,{mode:0o600});
-    const dest=name=>name==='maintain.sh'?'certificates/maintain.sh':name;
+    const dest=name=>name==='maintain.sh'?'certificates/maintain.sh':name==='p2v-mqtt'?'bin/p2v-mqtt':name;
     let script=`#!/bin/sh\nset -e\numask 077\nB=/mnt/sif/owrt\nR=$B/config-backup\nmkdir /tmp/plug2view-cert-lock 2>/dev/null || { echo CONFIG_MAINTENANCE_BUSY; exit 1; }\necho $$ > /tmp/plug2view-cert-lock/pid\ntrap 'rm -rf /tmp/plug2view-cert-lock' EXIT\ntrap 'exit 1' HUP INT TERM\n`;
     if(c.ddns.enabled||c.letsEncrypt.enabled)script+='[ -x $B/certificates/cert-util ] || { echo CONFIG_INSTALL_CERT_TOOLS_FIRST; exit 1; }\n';
     if(c.letsEncrypt.enabled)script+='[ -x $B/certificates/uacme ] || { echo CONFIG_INSTALL_CERT_TOOLS_FIRST; exit 1; }\n';
-    script+='mkdir -p "$R/certificates" "$B/certificates"\nchmod 700 "$R"\n';
+    script+='mkdir -p "$R/certificates" "$R/bin" "$B/certificates"\nchmod 700 "$R"\n';
     for(const marker of ['enabled','reload-ready'])script+=`if [ -f "$B/certificates/${marker}" ]; then touch "$R/${marker}.present"; else rm -f "$R/${marker}.present"; fi\n`;
     for(const [name,data]of Object.entries(contents)) {
       const target=dest(name),hash=crypto.createHash('md5').update(data).digest('hex');
@@ -73,9 +78,9 @@ async function apply(c) {
     }
     // Finalize any current recording before a service restart.
     script+='set +e\n( . "$B/mjpg.conf"; wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/?action=rec&stop=1" )\nset -e\n"$B/start.sh" stop\n';
-    for(const name of Object.keys(contents))script+=`mv "$B/${dest(name)}.next" "$B/${dest(name)}"\nchmod ${name.endsWith('.sh')?'700':'600'} "$B/${dest(name)}"\n`;
+    for(const name of Object.keys(contents))script+=`mv "$B/${dest(name)}.next" "$B/${dest(name)}"\nchmod ${name.endsWith('.sh')||name==='p2v-mqtt'?'700':'600'} "$B/${dest(name)}"\n`;
     if(c.letsEncrypt.enabled)script+='touch "$B/certificates/enabled"\nif [ -s "$B/tls/managed/cert.der" ] && [ -s "$B/tls/managed/key.der" ]; then touch "$B/certificates/reload-ready"; fi\n';
-    script+='rm -f /tmp/plug2view-ddns.last\nsync\n"$B/start.sh"\nsleep 3\nif ! pgrep camd >/dev/null; then\n "$B/start.sh" stop\n';
+    script+='rm -f /tmp/plug2view-ddns.last\nsync\n"$B/start.sh"\nsleep 3\nif ! pgrep camd >/dev/null'+(c.mqtt.enabled?' || ! pgrep p2v-mqtt >/dev/null':'')+'; then\n "$B/start.sh" stop\n';
     for(const name of Object.keys(contents))script+=` if [ -f "$R/${name}.absent" ]; then rm -f "$B/${dest(name)}"; else cp "$R/${dest(name)}" "$B/${dest(name)}"; fi\n`;
     for(const marker of ['enabled','reload-ready'])script+=` if [ -f "$R/${marker}.present" ]; then touch "$B/certificates/${marker}"; else rm -f "$B/certificates/${marker}"; fi\n`;
     script+=' "$B/start.sh"\n echo CONFIG_ROLLED_BACK\n exit 1\nfi\necho CONFIG_APPLIED\n';

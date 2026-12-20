@@ -32,6 +32,14 @@
   "homegraph": {
     "serviceAccount": null
   },
+  "mqtt": {
+    "enabled": false,
+    "host": "",
+    "port": 1883,
+    "deviceId": "plug2view",
+    "username": "",
+    "password": ""
+  },
   "ddns": {
     "enabled": false,
     "HOSTNAME": "YOUR_SUBDOMAIN.duckdns.org",

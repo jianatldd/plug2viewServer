@@ -32,6 +32,11 @@ function cc(args, label) {
 }
 
 for (const t of want) {
+  if (t === 'mqtt') {
+    fs.mkdirSync('.build', {recursive:true});
+    cc(['-Wall', '-Wextra', '-Werror', '-o', '.build/p2v-mqtt', 'camera/src/mqtt.c'], t);
+    continue;
+  }
   if (t === 'camd') cc([...cryptoBuild.flags, ...(webrtc ? ['-DP2V_WEBRTC', '-I.build/webrtc/libsrtp/include', 'camera/src/webrtc.c'] : []),
     '-o', 'camera/payload/camd', 'camera/src/camd.c', 'camera/src/tls.c', 'camera/src/google.c',
     cryptoBuild.archive, 'camera/src/bearssl/libbearssl.a', '-Wl,--gc-sections'], 'camd');

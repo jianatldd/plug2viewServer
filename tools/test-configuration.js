@@ -16,6 +16,16 @@ assert.deepEqual(normalize({camera:cameraAddresses}).camera,cameraAddresses);
 assert.deepEqual(render({camera:cameraAddresses}),render({camera:cameraAddresses[0]}));
 for(const camera of [[],[''],['192.0.2.10\n'],['host;command'],[42],null])
   assert.throws(()=>normalize({camera}),/Invalid config option: camera/);
+assert.equal(render(c)['mqtt.conf'],'');
+const mqtt={enabled:true,host:'192.168.1.2',deviceId:'bedroom',username:'sensor',password:'test $() # = value'};
+assert.equal(render({mqtt})['mqtt.conf'],'192.168.1.2\n1883\nbedroom\nsensor\ntest $() # = value\n');
+assert.equal(render({mqtt:{...mqtt,enabled:false}})['mqtt.conf'],'');
+assert.equal(render({mqtt:{...mqtt,username:'',password:''}})['mqtt.conf'],'192.168.1.2\n1883\nbedroom\n\n\n');
+for(const bad of [{host:''},{host:'8.8.8.8'},{host:'172.32.0.1'},{port:0},{port:65536},
+                  {deviceId:'bad/topic'},{deviceId:'tooooooooooooooooooooooooolong'},
+                  {password:'secret\nvalue'},{username:''},{password:''}])
+  assert.throws(()=>normalize({mqtt:{...mqtt,...bad}}),e=>/mqtt\./.test(e.message)&&!e.message.includes('secret'));
+console.log('PASS: MQTT opt-in, private LAN, topic and credential validation');
 c.server.CREDENTIALS="test:space ' quote $() & ; *";
 c.wifi.SSID="Example ' Wi-Fi";c.wifi.PASS="test '$()";
 assert.equal(parseConf(render(c)['mjpg.conf']).CREDENTIALS,c.server.CREDENTIALS);

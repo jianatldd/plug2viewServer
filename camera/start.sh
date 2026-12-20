@@ -18,6 +18,7 @@ stop() {
     rm -f /tmp/hk-watch/certificates
     rm -f /tmp/plug2view-watch/video.failed /tmp/plug2view-watch/controls.failed /tmp/plug2view-watch/motion.failed
     killall p2v-report 2>/dev/null
+    killall p2v-mqtt 2>/dev/null
     killall camd 2>/dev/null
     killall mjpgd mjpg_streamer 2>/dev/null   # daemons of earlier versions (upgrade path)
     killall hkctl 2>/dev/null
@@ -41,6 +42,10 @@ start_services() {
     reporter=/media/sda1/plug2view/.certificates/p2v-report
     if [ "${GOOGLE_ENABLED:-1}" = 1 ] && [ -s "$BASE/google.conf" ] && [ -s "$BASE/homegraph.enc" ] && [ -x "$reporter" ]; then
         pgrep p2v-report >/dev/null || $BASE/bin/hkctl daemon /tmp/homegraph.log "$reporter"
+    fi
+    # Optional independent motion publisher. Broker failure must never restart video.
+    if [ -s "$BASE/mqtt.conf" ] && [ -x "$BASE/bin/p2v-mqtt" ]; then
+        pgrep p2v-mqtt >/dev/null || $BASE/bin/hkctl daemon /dev/null "$BASE/bin/p2v-mqtt"
     fi
 }
 

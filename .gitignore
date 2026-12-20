@@ -12,5 +12,7 @@ camera/tls/
 camera/google.conf*
 camera/.google.conf*
 camera/duckdns.conf*
+camera/mqtt.conf*
+home-assistant/secrets.yaml*
 camera/.duckdns.conf*
 .build/
