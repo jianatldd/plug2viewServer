@@ -25,9 +25,14 @@ static inline int motion_sample(const char *path, long long now) {
        stamp<=0 || now<stamp || now-stamp>5000) return -1;
     return !strcmp(enabled,"true") && !strcmp(active,"true") && !strcmp(suppressed,"false");
 }
-static inline int google_motion_active(void) {
+static inline long long google_motion_clock_ms(void) {
     struct timespec ts;
     if(clock_gettime(CLOCK_MONOTONIC,&ts)) return -1;
-    return motion_sample("/tmp/motion.state",1000LL*ts.tv_sec+ts.tv_nsec/1000000);
+    return 1000LL*ts.tv_sec+ts.tv_nsec/1000000;
+}
+
+static inline int google_motion_active(void) {
+    long long now=google_motion_clock_ms();
+    return now<0 ? -1 : motion_sample("/tmp/motion.state",now);
 }
 #endif

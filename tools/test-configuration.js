@@ -10,10 +10,22 @@ for(const ddns of [false,true])for(const le of [false,true]) {
   assert.equal(policy.LE_RENEW_DAYS,'30');
 }
 const c=structuredClone(defaults);
+const cameraAddresses=['192.0.2.10','198.51.100.10'];
+assert.equal(normalize({camera:cameraAddresses[0]}).camera,cameraAddresses[0]);
+assert.deepEqual(normalize({camera:cameraAddresses}).camera,cameraAddresses);
+assert.deepEqual(render({camera:cameraAddresses}),render({camera:cameraAddresses[0]}));
+for(const camera of [[],[''],['192.0.2.10\n'],['host;command'],[42],null])
+  assert.throws(()=>normalize({camera}),/Invalid config option: camera/);
 c.server.CREDENTIALS="test:space ' quote $() & ; *";
 c.wifi.SSID="Example ' Wi-Fi";c.wifi.PASS="test '$()";
 assert.equal(parseConf(render(c)['mjpg.conf']).CREDENTIALS,c.server.CREDENTIALS);
 assert.equal(parseConf(render(c)['wifi.conf']).PASS,c.wifi.PASS);
+assert.equal(parseConf(render(c)['wifi.conf.backup']).SSID,'');
+const wifiBackup={SSID:"Backup ' Wi-Fi",PASS:"backup '$()"};
+const wifiFiles=render({...c,wifiBackup});
+assert.equal(parseConf(wifiFiles['wifi.conf']).SSID,c.wifi.SSID);
+assert.deepEqual(parseConf(wifiFiles['wifi.conf.backup']),{...wifiBackup,AUTH:'WPA2PSK',ENC:'AES'});
+assert.throws(()=>normalize({...c,wifiBackup:{...wifiBackup,AUTH:'invalid'}}),/wifiBackup.AUTH/);
 assert.throws(()=>normalize({...c,ddns:{enabled:'false'}}),/ddns.enabled/);
 assert.throws(()=>normalize({...c,letsEncrypt:{enabled:true}}),/ddns.HOSTNAME/);
 assert.throws(()=>normalize({...c,letsEncrypt:{renewBeforeDays:0}}),/renewBeforeDays/);

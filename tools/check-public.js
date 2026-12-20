@@ -10,7 +10,7 @@ const patterns=[], findings=new Set();
 function add(label,value) {
   if(typeof value==='string' && value.length>=4) patterns.push({label,bytes:Buffer.from(value)});
 }
-for(const file of ['camera/google.conf','camera/duckdns.conf','camera/wifi.conf','camera/mjpg.conf']) {
+for(const file of ['camera/google.conf','camera/duckdns.conf','camera/wifi.conf','camera/wifi.conf.backup','camera/mjpg.conf']) {
   if(!fs.existsSync(file))continue;
   for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)) {
     const m=line.match(/^([A-Z_]+)=(.*)$/);if(!m)continue;
@@ -26,7 +26,10 @@ const configDefaults=require('./configuration').defaults;
 function localValues(obj,prefix,defaults=configDefaults) {
   for(const [key,value]of Object.entries(obj)) {
     if(key.startsWith('_'))continue;
-    if(value&&typeof value==='object')localValues(value,prefix+'.'+key,defaults?.[key]);
+    if(key==='camera' && Array.isArray(value)) {
+      for(const address of value)add(prefix+'.camera',address);
+    }
+    else if(value&&typeof value==='object')localValues(value,prefix+'.'+key,defaults?.[key]);
     else if(value!==defaults?.[key] && /^(?:camera|pc|username|password|CLIENT_SECRET|LOGIN_PASSWORD|TOKEN_KEY|HOSTNAME|TOKEN|SSID|PASS|CREDENTIALS|PUBLIC_ORIGIN|private_key|private_key_id|client_email|client_id)$/.test(key)) {
       add(prefix+'.'+key,value);
       if(key==='private_key')add('JSON-escaped service account key',JSON.stringify(value).slice(1,-1));

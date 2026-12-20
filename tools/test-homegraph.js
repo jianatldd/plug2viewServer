@@ -2,7 +2,7 @@
 'use strict';
 const crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
 const {spawn,spawnSync}=require('node:child_process'),assert=require('node:assert/strict');
-const config=require('./config'),camera=config.cameraAddress([]),pc=config.readLocal().pc||Object.values(require('os').networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal&&a.address.startsWith(camera.split('.').slice(0,3).join('.')+'.'))?.address;
+const config=require('./config'),camera=config.cameraAddress(process.argv.slice(2)),pc=config.readLocal().pc||Object.values(require('os').networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal&&a.address.startsWith(camera.split('.').slice(0,3).join('.')+'.'))?.address;
 assert.ok(require('node:net').isIPv4(pc));
 const stage=fs.mkdtempSync('.build/graph-tests-');
 const {privateKey,publicKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
@@ -20,11 +20,11 @@ for(const name of fs.readdirSync(stage)) {
  const digest=crypto.createHash('md5').update(fs.readFileSync(path.join(stage,name))).digest('hex');
  script+='tftp -g -r '+name+' '+pc+'\nset -- $(md5sum '+name+')\n[ "$1" = '+digest+' ]\n';
 }
-script+='chmod 700 test-homegraph test-google-controls\n./test-homegraph\n./test-google-controls\n./test-google-controls --sync\nrm -f fixture.conf fixture.enc bad.enc test-homegraph test-google-controls sample\ncd /tmp\nrmdir "$D"\n';
+script+='chmod 700 test-homegraph test-google-controls\n./test-homegraph\n./test-google-controls\n./test-google-controls --sync\ncd /tmp\nrm -rf "$D"\n';
 fs.writeFileSync(path.join(stage,'graph-test.sh'),script);
 const server=spawn(process.execPath,['tools/tftp-server.js',stage,'69',camera],{stdio:['ignore','ignore','inherit']});
 setTimeout(()=>{try{
- const run=spawnSync(process.execPath,['tools/camera-shell.js','--timeout','60000','-c','cd /tmp && tftp -g -r graph-test.sh '+pc+' && sh graph-test.sh'],{encoding:'utf8',timeout:65000});
+ const run=spawnSync(process.execPath,['tools/camera-shell.js','--camera',camera,'--timeout','60000','-c','cd /tmp && tftp -g -r graph-test.sh '+pc+' && sh graph-test.sh'],{encoding:'utf8',timeout:65000});
  const lines=run.stdout.replace(/\r/g,'').split('\n');
  if(run.status || !lines.includes('PASS: homegraph') || !lines.some(l=>l.startsWith('PASS: single camera')))
    throw Error(run.stderr+lines.filter(l=>!l.startsWith('eyJ')).join('\n'));

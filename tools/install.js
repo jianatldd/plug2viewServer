@@ -39,6 +39,7 @@ const files = {
   'camera/www/index.html': 'index.html', 'camera/install.sh': 'install.sh', 'camera/uninstall.sh': 'uninstall.sh',
 };
 if (rendered || fs.existsSync(path.join(root, 'camera/wifi.conf'))) files['camera/wifi.conf'] = 'wifi.conf'; // optional, holds a password
+if (rendered) files['camera/wifi.conf.backup'] = 'wifi.conf.backup';
 // HTTPS key + self-signed certificate (EC P-256), generated once per camera into the
 // git-ignored camera/tls/ with openssl (Git for Windows ships one). Only pushed when present.
 const tlsDir = path.join(root, 'camera/tls');
@@ -57,9 +58,9 @@ if (!fs.existsSync(path.join(tlsDir, 'key.der'))) {
 if (fs.existsSync(path.join(tlsDir, 'key.der'))) { files['camera/tls/key.der'] = 'key.der'; files['camera/tls/cert.der'] = 'cert.der'; }
 for (const [src, dst] of Object.entries(files)) {
   // Shell scripts must have LF line endings on the camera.
-  const generated=rendered && ['mjpg.conf','wifi.conf'].includes(dst) ? path.join(rendered,dst) : null;
+  const generated=rendered && ['mjpg.conf','wifi.conf','wifi.conf.backup'].includes(dst) ? path.join(rendered,dst) : null;
   const buf = fs.readFileSync(generated || path.join(root, src));
-  fs.writeFileSync(path.join(stage, dst), /\.(sh|conf|html)$/.test(dst) ? buf.toString().replace(/\r\n/g, '\n') : buf);
+  fs.writeFileSync(path.join(stage, dst), /\.(sh|conf|conf\.backup|html)$/.test(dst) ? buf.toString().replace(/\r\n/g, '\n') : buf);
 }
 
 console.log(`camera ${camera}, this PC ${pc}, tftp dir ${stage}`);

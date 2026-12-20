@@ -31,13 +31,12 @@ function importSettings() {
   const current=settings.readLocal();
   if(current.schemaVersion)throw Error('Central config already exists; edit config.local.json instead of importing again');
   const camera=cameraAddress(args);
-  const output=shell(camera,'for name in mjpg.conf google.conf duckdns.conf motion.conf wifi.conf maintenance.conf; do echo "[P2V:$name]"; if [ -f /mnt/sif/owrt/$name ]; then cat /mnt/sif/owrt/$name; fi; done; echo "[P2V:renewal]"; if [ -f /mnt/sif/owrt/certificates/enabled ]; then echo ENABLED=1; fi; echo "[P2V:end]"');
+  const output=shell(camera,'for name in mjpg.conf google.conf duckdns.conf motion.conf wifi.conf wifi.conf.backup maintenance.conf; do echo "[P2V:$name]"; if [ -f /mnt/sif/owrt/$name ]; then cat /mnt/sif/owrt/$name; fi; done; echo "[P2V:renewal]"; if [ -f /mnt/sif/owrt/certificates/enabled ]; then echo ENABLED=1; fi; echo "[P2V:end]"');
   const parts={},re=/^\[P2V:([a-z.]+)\]\n([\s\S]*?)(?=^\[P2V:)/gm;let m;
   while((m=re.exec(output)))parts[m[1]]=settings.parseConf(m[2]);
   if(!parts['mjpg.conf']?.PORT)throw Error('Cannot import camera settings');
-  const c=structuredClone(settings.defaults);c.camera=camera;c.pc=current.pc||'';if(current.telnet)c.telnet=current.telnet;
-  for(const section of ['server','motion','wifi','google']) {
-    const name=section==='server'?'mjpg.conf':section+'.conf';
+  const c=structuredClone(settings.defaults);c.camera=Array.isArray(current.camera)?current.camera:camera;c.pc=current.pc||'';if(current.telnet)c.telnet=current.telnet;
+  for(const [section,name] of Object.entries({server:'mjpg.conf',motion:'motion.conf',wifi:'wifi.conf',wifiBackup:'wifi.conf.backup',google:'google.conf'})) {
     for(const [k,v]of Object.entries(parts[name]||{}))if(k in c[section])c[section][k]=typeof c[section][k]==='number'?Number(v):v;
   }
   c.google.enabled=!!parts['google.conf']?.PROJECT_ID&&parts['mjpg.conf'].GOOGLE_ENABLED!=='0';
@@ -55,8 +54,10 @@ function importSettings() {
 async function apply(c) {
   const camera=cameraAddress(args),pc=c.pc||Object.values(os.networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal&&a.address.startsWith(camera.split('.').slice(0,3).join('.')+'.'))?.address;
   if(!pc)throw Error('Set pc in config.local.json to this computer LAN address');
+  const contents=settings.render(c);
+  for(const [name,source] of Object.entries({'start.sh':'start.sh','maintain.sh':'certificates-maintain.sh','wifi.sh':'wifi.sh'}))
+    contents[name]=fs.readFileSync(path.join(settings.root,'camera',source),'utf8').replace(/\r\n/g,'\n');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'plug2view-config-'));
-  const contents={...settings.render(c),'start.sh':fs.readFileSync(path.join(settings.root,'camera/start.sh'),'utf8').replace(/\r\n/g,'\n'),'maintain.sh':fs.readFileSync(path.join(settings.root,'camera/certificates-maintain.sh'),'utf8').replace(/\r\n/g,'\n')};
   let server;
   try {
     for(const [name,data]of Object.entries(contents))fs.writeFileSync(path.join(dir,name),data,{mode:0o600});

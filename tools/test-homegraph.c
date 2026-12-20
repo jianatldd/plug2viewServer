@@ -27,6 +27,23 @@ int main(void) {
         assert(motion_sample("sample",600)==(i==1));
         assert(motion_sample("sample",6000)==-1);
     }
+    int wait_for_idle=1;
+    assert(notification_state(1,0,&wait_for_idle)==0);
+    assert(notification_state(-1,0,&wait_for_idle)==-1);
+    assert(notification_state(1,0,&wait_for_idle)==0);
+    assert(notification_state(0,0,&wait_for_idle)==0);
+    assert(notification_state(1,0,&wait_for_idle)==1);
+    assert(notification_state(1,1,&wait_for_idle)==0);
+    assert(notification_state(0,1,&wait_for_idle)==0);
+    assert(notification_state(1,0,&wait_for_idle)==0);
+    assert(notification_state(0,0,&wait_for_idle)==0);
+    assert(notification_state(1,0,&wait_for_idle)==1);
+    FILE *marker=fopen("sample","w");
+    assert(marker && fputs("25\n",marker)>=0 && !fclose(marker));
+    assert(!recent_wifi_change("sample",24999));
+    assert(recent_wifi_change("sample",25000));
+    assert(recent_wifi_change("sample",39999));
+    assert(!recent_wifi_change("sample",40000));
     puts("PASS: homegraph");
     return 0;
 }

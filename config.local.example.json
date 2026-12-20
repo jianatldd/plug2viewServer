@@ -56,5 +56,11 @@
     "AUTH": "WPA2PSK",
     "ENC": "AES"
   },
+  "wifiBackup": {
+    "SSID": "",
+    "PASS": "",
+    "AUTH": "WPA2PSK",
+    "ENC": "AES"
+  },
   "_comment": "Copy to config.local.json (ignored). For an installed camera use node tools/configure.js --import instead. --check validates; --apply deploys. Set ddns.enabled and letsEncrypt.enabled independently; false disables their schedules."
 }

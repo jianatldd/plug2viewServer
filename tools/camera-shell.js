@@ -15,7 +15,7 @@ const fs = require('fs');
 const { cameraAddress } = require('./config');
 const argv = process.argv.slice(2);
 const local = require('./config').readLocal();
-const opts = { host: cameraAddress(argv), user: local.telnet?.username || 'admin', pass: local.telnet?.password || 'admin', timeout: 60000 };
+const opts = { host: '', user: local.telnet?.username || 'admin', pass: local.telnet?.password || 'admin', timeout: 60000 };
 const cmds = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -27,6 +27,7 @@ for (let i = 0; i < argv.length; i++) {
   else cmds.push(...fs.readFileSync(a, 'utf8').split(/\r?\n/).filter(l => l.trim() && !l.startsWith('#')));
 }
 if (!cmds.length) { console.error('no commands given'); process.exit(2); }
+if (!opts.host) opts.host = cameraAddress(argv);
 
 const IAC = 255, DO = 253, DONT = 254, WILL = 251, WONT = 252;
 const sock = net.connect(23, opts.host);

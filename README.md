@@ -34,6 +34,17 @@ overload; six viewers sustained about 13.3 fps each. See
 
 The PC-side tools read the address from `config.local.json` (git-ignored; copy
 `config.local.example.json`), or `--camera <ip>`, or `PLUG2VIEW_CAMERA`.
+For a camera that uses different addresses on its primary and backup Wi-Fi,
+list both under `camera` in preference order.
+
+```json
+"camera": ["192.168.1.100", "192.168.2.100"]
+```
+
+Each tool invocation uses the first address that accepts a connection on the
+camera's management port (TCP 23). Both addresses should belong to the same
+camera. A single address as a string also works. The command-line and
+environment overrides select an address directly.
 
 ## Current state
 
@@ -209,6 +220,41 @@ network; phones and Windows 11 cannot join ad-hoc networks, so ignore it.
 Alternative without the page: copy `camera/wifi.conf.example` to `camera/wifi.conf`,
 fill it in, run `node tools/install.js` (the file is pushed only if present).
 
+### Backup Wi-Fi
+
+Add a top-level `wifiBackup` object next to `wifi` in `config.local.json`.
+Keep your primary network in `wifi`.
+
+```json
+"wifiBackup": {
+  "SSID": "YourBackupNetwork",
+  "PASS": "YourBackupPassword",
+  "AUTH": "WPA2PSK",
+  "ENC": "AES"
+}
+```
+
+The backup network must also support 2.4 GHz. Run
+`node tools/configure.js --check` and `node tools/configure.js --apply`.
+At boot and after losing the link or IP address, the camera tries the primary
+first. If association or DHCP fails, it tries the backup.
+
+While using Wi-Fi for internet access, the camera pings two public IPv4
+addresses during its minute checks. If both targets fail twice in a row, it
+tries the other network and keeps it if either target responds there. If
+neither network passes the check, the camera restores its previous connection
+and waits five failed checks before trying another switch. This measures
+internet reachability. Networks that block both pings will fail the check.
+The internet check is skipped while Ethernet has an IP address.
+
+A working backup connection stays up until the link or internet access fails,
+or the camera reboots. The backup router may assign the camera a different IP
+address. Use `wifi.sh status` as shown above to see the active SSID. The
+viewer's Wi-Fi panel shows the configured primary SSID.
+
+Clear `wifiBackup.SSID` and apply again to remove the backup from future
+connection attempts.
+
 ## Control API (`/api/…` on port 8080)
 
 The page calls these as `http://camera:8080/api/<path>`; `mjpgd` relays them to `hkctl
@@ -377,7 +423,8 @@ apply does not deliberately reconnect the current Wi-Fi connection.
 | JSON section / key | Purpose and defaults |
 | --- | --- |
 | `schemaVersion` | Configuration format, currently `1`. |
-| `camera`, `pc` | Camera LAN address and optional PC LAN address for uploads. PC is detected when blank. `--camera` and `PLUG2VIEW_CAMERA` override the camera address. |
+| `camera` | Single LAN address or ordered array of addresses for the same camera. `--camera` and `PLUG2VIEW_CAMERA` override the configured addresses. |
+| `pc` | Optional PC LAN address for uploads. When blank, the tools detect it using the selected camera address. |
 | `telnet.username`, `telnet.password` | Login used by PC tools; does not change the firmware's telnet account. |
 | `server.PORT`, `TLS_PORT`, `CTL_PORT` | HTTP `8080`, HTTPS `8443`, internal control `8081`. HTTPS can be disabled with `0` when Google is disabled. Update router forwards if changing ports. |
 | `server.H264_DEVICE`, `DEVICE` | H.264 `/dev/video1` and JPEG `/dev/video0` devices. |
@@ -404,6 +451,7 @@ apply does not deliberately reconnect the current Wi-Fi connection.
 | `motion.THRESHOLD`, `ZONES`, `CONFIRM` | Detector threshold `273`, nine-zone bitmask `511`, consecutive detections `2`. |
 | `wifi.SSID`, `PASS` | Wi-Fi network name/password. |
 | `wifi.AUTH`, `ENC` | Authentication `WPA2PSK`, `WPAPSK`, or `OPEN`; encryption `AES`, `TKIP`, or `NONE`. Default `WPA2PSK`/`AES`. |
+| `wifiBackup.SSID`, `PASS`, `AUTH`, `ENC` | Optional backup Wi-Fi profile with the same fields as `wifi`. A blank SSID disables it. |
 
 ### Disabling DDNS or certificate renewal
 

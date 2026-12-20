@@ -179,7 +179,37 @@ static int send_state(int state) {
     }
     return status==200;
 }
+
+#define MOTION_QUIET_SECONDS 15
+#define WIFI_MOTION_QUIET "/tmp/plug2view-wifi/google-motion-quiet"
+
+static int recent_wifi_change(const char *path,long long now_ms) {
+    FILE *f=fopen(path,"r");
+    if(!f) return 0;
+    long long changed;
+    int ok=fscanf(f,"%lld",&changed)==1;
+    fclose(f);
+    return ok && changed>=0 && changed<=now_ms/1000 &&
+        now_ms/1000-changed<MOTION_QUIET_SECONDS;
+}
+
+/* An event that overlaps startup or a reconnect should clear before another
+ * motion alert can fire. The next confirmed event can then report normally. */
+static int notification_state(int sampled,int quiet,int *wait_for_idle) {
+    if(quiet) *wait_for_idle=1;
+    else if(sampled==0) *wait_for_idle=0;
+    return sampled>0 && *wait_for_idle ? 0 : sampled;
+}
+
 #ifndef HOMEGRAPH_TEST
+static int read_notification_state(long long started,int *wait_for_idle) {
+    long long now=google_motion_clock_ms();
+    if(now<0) return -1;
+    int quiet=now-started<1000LL*MOTION_QUIET_SECONDS ||
+        recent_wifi_change(WIFI_MOTION_QUIET,now);
+    return notification_state(motion_sample("/tmp/motion.state",now),quiet,wait_for_idle);
+}
+
 int main(int argc,char **argv) {
     signal(SIGPIPE,SIG_IGN); signal(SIGALRM,SIG_DFL);
     mbedtls_entropy_init(&entropy); mbedtls_ctr_drbg_init(&rng); mbedtls_pk_init(&key);
@@ -190,21 +220,23 @@ int main(int argc,char **argv) {
     if(argc==2) return authorize(time(NULL))?0:1; /* provisioning check, no reports */
     int fd=open("/tmp/p2v-report.lock",O_CREAT|O_RDWR,0600);
     if(fd<0 || flock(fd,LOCK_EX|LOCK_NB)) return 1;
-    int last=-2,delay=1;
+    int last=-2,delay=1,wait_for_idle=1;
+    long long started=google_motion_clock_ms();
     for(;;) {
-        if(access(HOMEGRAPH_LINK,F_OK)) { last=-2; sleep(1); continue; }
+        if(access(HOMEGRAPH_LINK,F_OK)) { last=-2; wait_for_idle=1; sleep(1); continue; }
         time_t now=time(NULL);
         if(now<1700000000) { sleep(5); continue; }
-        int current=google_motion_active();
+        int current=read_notification_state(started,&wait_for_idle);
         if(last==current && expiry>now && expiry-now<=3600) { usleep(250000); continue; }
         if(authorize(now)) {
             if(access(HOMEGRAPH_LINK,F_OK)) continue;
-            current=google_motion_active();
+            current=read_notification_state(started,&wait_for_idle);
             if(last==current || send_state(current)) { last=current; delay=1; continue; }
             /* A lost response may have applied the change. Reconcile the latest
              * state even if the detector returns to the previous value. */
             last=-2;
         }
+        wait_for_idle=1;
         sleep(delay);
         if(delay<60) delay=delay<30?delay*2:60;
     }

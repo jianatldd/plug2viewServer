@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),os=require('node:os');
 const {spawn,spawnSync}=require('node:child_process');
-const config=require('./config'),camera=config.cameraAddress([]),pc=config.readLocal().pc||
+const config=require('./config'),camera=config.cameraAddress(process.argv.slice(2)),pc=config.readLocal().pc||
   Object.values(os.networkInterfaces()).flat().find(a=>a.family==='IPv4'&&!a.internal&&a.address.startsWith(camera.split('.').slice(0,3).join('.')+'.'))?.address;
 if(!require('node:net').isIPv4(pc))throw Error('Missing LAN address');
 const {serviceAccount,google}=config.homegraphConfig();
@@ -23,7 +23,7 @@ script+='chmod 700 "$D/p2v-report.next"\nchmod 600 "$B/homegraph.enc.next"\n'+
 fs.writeFileSync(path.join(stage,'install-graph.sh'),script);
 const server=spawn(process.execPath,['tools/tftp-server.js',stage,'69',camera],{stdio:['ignore','ignore','inherit']});
 setTimeout(()=>{try{
- const r=spawnSync(process.execPath,['tools/camera-shell.js','--timeout','120000','-c',
+ const r=spawnSync(process.execPath,['tools/camera-shell.js','--camera',camera,'--timeout','120000','-c',
    'cd /tmp && tftp -g -r install-graph.sh '+pc+' && sh install-graph.sh'],{encoding:'utf8',timeout:125000});
  console.log(r.stdout.split(/\r?\n/).filter(l=>/^(OAUTH_OK|REPORTER_READY|homegraph:|.*: (not found|Permission denied|No such file or directory))/.test(l)).join('\n'));
  if(r.status||!r.stdout.includes('REPORTER_READY'))throw Error('Reporter installation failed. Check camera connectivity, SD, CA bundle, clock and credentials.');

@@ -548,8 +548,10 @@ reporting, then revoke the old key in Google Cloud.
 
 The reporter waits for SYNC, pushes the initial sensor state and subsequent
 changes, and stops reporting on unlink. It refreshes the OAuth token and
-retries failures with backoff, reconciling the latest state. Short events
-during network outages can be missed. The watchdog restarts missing processes
+retries failures with backoff. Google motion alerts pause for about 15 seconds
+after the reporter starts or Wi-Fi reconnects. After that, the detector must
+report idle before the next motion event can send an alert. Motion recording
+continues during the pause. The watchdog restarts missing processes
 on its next check. Diagnostic errors go to `/tmp/homegraph.log`. The latest report attempt
 is recorded in RAM at `/tmp/homegraph.status`. Check for `http=200` and
 the expected online and motion values.

@@ -5,7 +5,7 @@
 #   sh install.sh <pc-ip>
 #
 # Expects these files to be served by tools/tftp-server.js:
-#   camd hkctl start.sh mjpg.conf 56mjpg.sh index.html wifi.sh wifi-dhcp.sh [wifi.conf]
+#   camd hkctl start.sh mjpg.conf 56mjpg.sh index.html wifi.sh wifi-dhcp.sh [wifi.conf] [wifi.conf.backup]
 PC=$1
 [ -n "$PC" ] || { echo "usage: install.sh <pc-ip>"; exit 1; }
 BASE=/mnt/sif/owrt
@@ -32,10 +32,18 @@ tftp -g -r cert.der "$PC" 2>/dev/null; tftp -g -r key.der "$PC" 2>/dev/null
 [ -s /tmp/cert.der ] && [ -s /tmp/key.der ] && mv /tmp/cert.der $BASE/tls/cert.der && mv /tmp/key.der $BASE/tls/key.der && chmod 600 $BASE/tls/key.der
 rm -f /tmp/cert.der /tmp/key.der
 [ -f $BASE/mjpg.conf ] || { get mjpg.conf; mv mjpg.conf $BASE/mjpg.conf; }
-# wifi.conf is optional (normally written from the web page); only replace the camera's
-# copy if the PC supplies one. Done in /tmp so a failed fetch can't touch $BASE/wifi.conf.
-rm -f /tmp/wifi.conf; tftp -g -r wifi.conf "$PC" 2>/dev/null
-[ -s /tmp/wifi.conf ] && mv /tmp/wifi.conf $BASE/wifi.conf; rm -f /tmp/wifi.conf
+# Wi-Fi profiles are optional. Replace each only after its download succeeds.
+(
+    umask 077
+    for name in wifi.conf wifi.conf.backup; do
+        rm -f "$name"
+        if tftp -g -r "$name" "$PC" 2>/dev/null && [ -s "$name" ]; then
+            chmod 600 "$name"
+            mv "$name" "$BASE/$name"
+        fi
+        rm -f "$name"
+    done
+)
 get 56mjpg.sh;    mv 56mjpg.sh /mnt/spinand/etc/init.d/56mjpg.sh; chmod 755 /mnt/spinand/etc/init.d/56mjpg.sh
 ln -sf /mnt/spinand/etc/init.d/56mjpg.sh /etc/init.d/56mjpg.sh
 

@@ -11,11 +11,16 @@ const defaults={
   ddns:{enabled:false,HOSTNAME:'',TOKEN:'',updateIntervalSeconds:300},
   letsEncrypt:{enabled:false,checkIntervalSeconds:86400,retryIntervalSeconds:3600,renewBeforeDays:30},
   motion:{MOTION:0,THRESHOLD:273,ZONES:511,CONFIRM:2},
-  wifi:{SSID:'',PASS:'',AUTH:'WPA2PSK',ENC:'AES'}
+  wifi:{SSID:'',PASS:'',AUTH:'WPA2PSK',ENC:'AES'},
+  wifiBackup:{SSID:'',PASS:'',AUTH:'WPA2PSK',ENC:'AES'}
 };
 function readLocal(file=path.join(root,'config.local.json')) {
   if(!fs.existsSync(file))return {};
   try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{throw Error('Invalid JSON in config.local.json');}
+}
+function validCameraAddress(address) {
+  return typeof address==='string' && address.length>0 && address.length<=512 &&
+    !/[^a-zA-Z0-9.-]/.test(address);
 }
 function normalize(input) {
   if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Expected configuration object');
@@ -34,7 +39,10 @@ function normalize(input) {
   function text(k,v,max=512){if(typeof v!=='string'||/[\x00-\x1f\x7f]/.test(v)||Buffer.byteLength(v)>max)bad(k);}
   function integer(k,v,min,max){if(!Number.isInteger(v)||v<min||v>max)bad(k);}
   if(out.schemaVersion!==1)bad('schemaVersion');
-  for(const k of ['camera','pc']){text(k,out[k]);if(out[k]&&!/^[a-zA-Z0-9.-]+$/.test(out[k]))bad(k);}
+  if(Array.isArray(out.camera)) {
+    if(!out.camera.length || !out.camera.every(validCameraAddress))bad('camera');
+  } else if(out.camera!=='' && !validCameraAddress(out.camera))bad('camera');
+  if(out.pc!=='' && !validCameraAddress(out.pc))bad('pc');
   for(const [k,v]of Object.entries(out.telnet))text('telnet.'+k,v,128);
   for(const k of ['PORT','TLS_PORT','CTL_PORT'])integer('server.'+k,out.server[k],k==='TLS_PORT'?0:1,65535);
   if(![0,50,60].includes(out.server.PLFREQ))bad('server.PLFREQ');
@@ -67,9 +75,12 @@ function normalize(input) {
   if(out.letsEncrypt.enabled&&out.server.TLS_CERT)bad('server.TLS_CERT (custom certificate conflicts with scheduled renewal)');
   integer('motion.MOTION',out.motion.MOTION,0,1);integer('motion.THRESHOLD',out.motion.THRESHOLD,0,65535);
   integer('motion.ZONES',out.motion.ZONES,0,511);integer('motion.CONFIRM',out.motion.CONFIRM,1,10);
-  for(const [k,v]of Object.entries(out.wifi))text('wifi.'+k,v,128);
-  if(!['WPA2PSK','WPAPSK','OPEN'].includes(out.wifi.AUTH))bad('wifi.AUTH');
-  if(!['AES','TKIP','NONE'].includes(out.wifi.ENC))bad('wifi.ENC');
+  for(const group of ['wifi','wifiBackup']) {
+    const profile=out[group];
+    for(const [k,v]of Object.entries(profile))text(group+'.'+k,v,128);
+    if(!['WPA2PSK','WPAPSK','OPEN'].includes(profile.AUTH))bad(group+'.AUTH');
+    if(!['AES','TKIP','NONE'].includes(profile.ENC))bad(group+'.ENC');
+  }
   return out;
 }
 function parseConf(data) {
@@ -92,7 +103,7 @@ function render(input) {
     'mjpg.conf':shell({...c.server,GOOGLE_ENABLED:enabled?1:0}),
     'google.conf':plain(google),
     'duckdns.conf':plain({HOSTNAME:c.ddns.HOSTNAME,TOKEN:c.ddns.TOKEN}),
-    'motion.conf':plain(c.motion),'wifi.conf':shell(c.wifi),
+    'motion.conf':plain(c.motion),'wifi.conf':shell(c.wifi),'wifi.conf.backup':shell(c.wifiBackup),
     'maintenance.conf':plain({DDNS_ENABLED:c.ddns.enabled?1:0,LE_ENABLED:c.letsEncrypt.enabled?1:0,DDNS_INTERVAL:c.ddns.updateIntervalSeconds,LE_INTERVAL:c.letsEncrypt.checkIntervalSeconds,LE_RETRY:c.letsEncrypt.retryIntervalSeconds,LE_RENEW_DAYS:c.letsEncrypt.renewBeforeDays})
   };
 }
@@ -112,4 +123,4 @@ function homegraphConfig(input=readLocal()) {
   if(!serviceAccount)throw Error('Run node tools/configure.js --import-homegraph <service-account.json> first');
   return {google,serviceAccount};
 }
-module.exports={root,defaults,readLocal,normalize,parseConf,render,writeRendered,googleConfig,homegraphConfig};
+module.exports={root,defaults,readLocal,validCameraAddress,normalize,parseConf,render,writeRendered,googleConfig,homegraphConfig};
